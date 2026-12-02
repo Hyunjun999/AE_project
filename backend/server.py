@@ -31,7 +31,7 @@ from price import FEE_RATE, MIN_MARGIN, contribution, price_floor
 HOST, PORT = os.getenv("HOST", "127.0.0.1"), int(os.getenv("PORT", "8000"))
 APP_PASSWORD = os.getenv("APP_PASSWORD", "")
 AUTO_PUBLISH_MINUTES = int(os.getenv("AUTO_PUBLISH_MINUTES", "0"))  # 0 = publish only by hand
-MISSION = {"deadline": os.getenv("MISSION_DEADLINE", "2026-12-23"), "orders": int(os.getenv("MISSION_ORDERS", "100"))}
+MISSION = {"deadline": os.getenv("MISSION_DEADLINE", "2026-12-15"), "orders": int(os.getenv("MISSION_ORDERS", "100"))}
 FRONTEND = (Path(__file__).parent.parent / "frontend").resolve()
 REVIEWER = os.getenv("REVIEWER") or getpass.getuser()
 
