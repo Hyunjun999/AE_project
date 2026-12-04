@@ -32,6 +32,7 @@ import requests
 
 import db
 import drafts
+import social
 import sourcing
 from naver import api
 
@@ -506,8 +507,12 @@ def register(con, draft_id, category_id, by=None, dry_run=False, display="SUSPEN
         "category_id": str(category_id), "display": display,
         "listed_at": db.now(), "listed_by": by,
         "detail_images_hosted": sum(1 for p in pictures if p in hosted), "detail_images": len(pictures),
+        "main_image": main,                                                   # Naver-hosted, public: used by social.py
+        "hosted_images": [hosted[p] for p in pictures if p in hosted][:4],
     }
-    return save_listed(con, draft_id, listing, by, "on display" if display == "ON" else "hidden")
+    saved = save_listed(con, draft_id, listing, by, "on display" if display == "ON" else "hidden")
+    social.after_listing(draft_id)   # background; does nothing unless SOCIAL_AUTOPOST=1; never raises
+    return saved
 
 
 if __name__ == "__main__":
