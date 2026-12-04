@@ -84,6 +84,11 @@ def push(stamp, ask_for_login=True):
         commit = git("commit", "-m", f"Publish desk data ({stamp})", "--", relative)
         if commit.returncode != 0:
             return "Commit failed: " + (commit.stdout + commit.stderr).strip()
+    # Teammates merge on GitHub too; take their commits first so the push is not refused.
+    pulled = git("pull", "--rebase", "--autostash", "-q")
+    if pulled.returncode != 0:
+        git("rebase", "--abort")
+        return "Pull before push failed: " + (pulled.stdout + pulled.stderr).strip()
     result = git("push")
     if result.returncode != 0:
         return "Push failed: " + (result.stdout + result.stderr).strip()
