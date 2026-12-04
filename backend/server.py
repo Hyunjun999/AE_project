@@ -193,7 +193,7 @@ def social_status(draft_id, _body):
     return {"posts": social.posts_for(con, draft_id), "paused": social.is_paused(con)}
 
 
-def social_retry(draft_id, _body):
+def social_retry(draft_id, body):
     """Post (or retry a failed post of) one registered draft, in the background."""
     con = db.connect()
     d = db.get_draft(con, draft_id)
@@ -201,8 +201,35 @@ def social_retry(draft_id, _body):
         raise ApiError(409, "Only drafts registered in the store can be posted.")
     if social.is_paused(con):
         raise ApiError(409, "Social posting is paused.")
-    social.start(draft_id, retry=True)
-    return {"message": "Posting started. Results appear in the activity log within a minute or two."}
+    has_ffmpeg = social.readiness(con)["ffmpeg"]
+    ready = [p for p in social.enabled_platforms()
+             if social.configured(p) and (p != "youtube" or has_ffmpeg)]   # the YouTube video needs ffmpeg
+    if not ready:
+        raise ApiError(409, "Neither YouTube nor Instagram can post yet: their keys are not in backend/.env"
+                            + ("" if has_ffmpeg else ", and ffmpeg (needed for the YouTube video) is not installed") + ".")
+    db.log_action(con, "social_requested", f"draft_id={draft_id} platforms={','.join(ready)} by={body.get('_user') or REVIEWER}")
+    social.start(draft_id, retry=True, platforms=ready)
+    return {"message": "Posting started. The result shows on this page within a minute or two."}
+
+
+def social_overview(_query, _body):
+    """The YouTube & Instagram page: what is set up, and every product in the store with its posts."""
+    con = db.connect()
+    products = []
+    for d in db.drafts_by_status(con, "published"):
+        v = drafts.to_view(d)
+        listing_info = v["listing"] or {}
+        products.append({"id": v["id"], "title": v["title"], "thumb": v["extra"].get("thumb"),
+                         "store_no": listing_info.get("channel_product_no"), "display": listing_info.get("display"),
+                         "listed_at": listing_info.get("listed_at"),
+                         "posts": {p["platform"]: p for p in social.posts_for(con, v["id"])}})
+    return {"ready": social.readiness(con), "products": products[::-1]}
+
+
+def social_pause(_query, body):
+    con = db.connect()
+    social.set_paused(con, bool(body.get("paused")), body.get("_user") or REVIEWER)
+    return {"paused": social.is_paused(con)}
 
 
 def source(_query, body):
@@ -266,9 +293,10 @@ def egress_ip(_query, _body):
         raise ApiError(502, f"Could not look up the outbound IP: {e}")
 
 
-GET_ROUTES = {"/api/overview": overview, "/api/drafts": list_drafts, "/api/price": price_check,
+GET_ROUTES = {"/api/overview": overview, "/api/drafts": list_drafts, "/api/price": price_check, "/api/social": social_overview,
               "/api/activity": activity, "/api/egress-ip": egress_ip, "/api/sourcing": sourcing_runs}
-POST_ROUTES = {"/api/drafts/generate": generate_drafts, "/api/ask": ask, "/api/source": source}
+POST_ROUTES = {"/api/drafts/generate": generate_drafts, "/api/ask": ask, "/api/source": source,
+               "/api/social/pause": social_pause}
 DECISION = re.compile(r"^/api/drafts/(\d+)/(approve|reject)$")
 LIST = re.compile(r"^/api/drafts/(\d+)/list$")
 DELETE = re.compile(r"^/api/drafts/(\d+)/delete$")

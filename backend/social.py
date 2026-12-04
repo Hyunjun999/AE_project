@@ -27,8 +27,11 @@ Command line (run inside backend/):
 See .env.social.example for every setting.
 """
 import argparse
+import html
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -57,7 +60,7 @@ MAX_CAPTION = 2200        # Instagram's limit
 MAX_HASHTAGS = 8
 IMAGES_IN_VIDEO = 5       # main image + up to 4 detail images
 SECONDS_PER_IMAGE = 3     # 5 images -> 15 seconds
-STALE_MINUTES = 15        # a post stuck in "posting" for this long is treated as failed
+STALE_MINUTES = 30        # a post stuck in "posting" this long is treated as abandoned (a real run takes under ~25)
 
 
 class SocialError(Exception):
@@ -83,11 +86,43 @@ def is_paused(con):
     return db.get_setting(con, "social_paused", "0") == "1"
 
 
+def set_paused(con, paused, by=None):
+    db.set_setting(con, "social_paused", "1" if paused else "0")
+    db.log_action(con, "social_paused" if paused else "social_resumed", f"by={by or 'cli'}")
+
+
+def readiness(con):
+    """What is set up, for the desk's YouTube & Instagram page. Says only set/missing, never a value."""
+    return {
+        "platforms": enabled_platforms(),
+        "youtube": {"client": bool(os.getenv("YT_CLIENT_ID") and os.getenv("YT_CLIENT_SECRET")),
+                    "login": bool(os.getenv("YT_REFRESH_TOKEN")), "privacy": os.getenv("YT_PRIVACY", "private")},
+        "instagram": {"token": configured("instagram")},
+        "ffmpeg": shutil.which("ffmpeg") is not None,
+        "autopost": os.getenv("SOCIAL_AUTOPOST") == "1",
+        "paused": is_paused(con),
+        "store_url": bool(os.getenv("STORE_URL")),
+    }
+
+
+SECRET_IN_TEXT = re.compile(r"((?:access_token|client_secret|refresh_token|token|key|upload_id)=)[^&\s'\"]+", re.IGNORECASE)
+
+
+def redact(text):
+    """Error text can quote a request address with a token in it; it ends up in the activity log, which is public."""
+    return SECRET_IN_TEXT.sub(r"\1***", str(text))
+
+
 # ---------------------------------------------------------------- state (one post per draft and platform)
+def stale_before():
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - STALE_MINUTES * 60))
+
+
 def posts_for(con, draft_id):
-    rows = con.execute("SELECT platform, status, url, external_id, error, updated_at FROM social_posts "
+    rows = con.execute("SELECT platform, status, url, external_id, error, caption, updated_at FROM social_posts "
                        "WHERE draft_id = ? ORDER BY id", (draft_id,)).fetchall()
-    return [dict(r) for r in rows]
+    cutoff = stale_before()
+    return [dict(r, stale=r["status"] == "posting" and r["updated_at"] < cutoff) for r in rows]
 
 
 def state_of(con, draft_id, platform):
@@ -104,8 +139,7 @@ def claim(con, draft_id, platform, retry):
     if cur.rowcount == 1:
         con.commit()
         return True
-    stale = (time.time() - STALE_MINUTES * 60)
-    stale_iso = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stale))
+    stale_iso = stale_before()
     reusable = "status = 'failed' OR (status = 'posting' AND updated_at < ?)" if retry else \
                "(status = 'posting' AND updated_at < ?)"
     cur = con.execute(f"UPDATE social_posts SET status = 'posting', error = NULL, updated_at = ? "
@@ -115,12 +149,16 @@ def claim(con, draft_id, platform, retry):
 
 
 def finish(con, draft_id, platform, status, url=None, external_id=None, error=None, caption=None):
+    error = redact(error) if error else error
     con.execute("UPDATE social_posts SET status = ?, url = ?, external_id = ?, error = ?, caption = ?, updated_at = ? "
                 "WHERE draft_id = ? AND platform = ?",
                 (status, url, external_id, error, caption, db.now(), draft_id, platform))
     con.commit()
-    db.log_action(con, f"social_{status}", f"draft_id={draft_id} platform={platform}"
-                       + (f" url={url}" if url else "") + (f" error={error}" if error else ""))
+    try:   # the row is saved; a locked log must not make the caller think the post failed
+        db.log_action(con, f"social_{status}", f"draft_id={draft_id} platform={platform}"
+                           + (f" url={url}" if url else "") + (f" error={error}" if error else ""))
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- the words
@@ -311,8 +349,34 @@ def image_urls(listing):
     return ([main] if main else []) + list((listing or {}).get("hosted_images") or [])
 
 
+def store_images(con, draft_id, listing):
+    """Products registered before the desk kept their image addresses: read them back from Naver once and keep them."""
+    from naver import api
+    no = (listing or {}).get("origin_product_no")
+    if not no:
+        return []
+    r = api("GET", f"/v2/products/origin-products/{no}")
+    if r.status_code != 200:
+        return []
+    product = r.json().get("originProduct", {})
+    pictures = product.get("images") or {}
+    found = [(pictures.get("representativeImage") or {}).get("url")]
+    found += [i.get("url") for i in pictures.get("optionalImages") or []]
+    found += [html.unescape(u) for u in
+              re.findall(r'<img[^>]+src="(https://shop-phinf\.pstatic\.net/[^"]+)"', product.get("detailContent") or "")]
+    urls = list(dict.fromkeys(u for u in found if u))[:IMAGES_IN_VIDEO]
+    if urls:
+        listing.update(main_image=urls[0], hosted_images=urls[1:])
+        con.execute("UPDATE drafts SET listing = ? WHERE id = ?", (json.dumps(listing, ensure_ascii=False), draft_id))
+        con.commit()
+    return urls
+
+
 def post_draft(con, draft_id, platforms=None, retry=False, dry_run=False, use_llm=None):
-    """Post one registered draft. Returns a list of {platform, status, ...}; never posts the same thing twice."""
+    """Post one registered draft. Returns a list of {platform, status, ...}; never posts the same thing twice.
+
+    Each platform is claimed (a "posting" row) before any slow work, so the desk shows the post in progress at
+    once, and a failure while preparing (images, caption) is recorded on the post instead of only in the log."""
     d = db.get_draft(con, draft_id)
     if d is None:
         raise SocialError(f"Draft {draft_id} does not exist.")
@@ -321,44 +385,64 @@ def post_draft(con, draft_id, platforms=None, retry=False, dry_run=False, use_ll
         raise SocialError(f"Draft {draft_id} is {d['status']}; only drafts registered in the store are posted.")
     if is_paused(con):
         raise SocialError("Social posting is paused (python social.py --resume to turn it back on).")
-    images = image_urls(listing)
-    if not images:
-        raise SocialError("This listing has no saved product image to post.")
     if use_llm is None:
         use_llm = os.getenv("SOCIAL_USE_LLM", "1") == "1"
 
     results, todo = [], []
+    cutoff = stale_before()
     for platform in (platforms or enabled_platforms()):
+        row = con.execute("SELECT status, updated_at FROM social_posts WHERE draft_id = ? AND platform = ?",
+                          (draft_id, platform)).fetchone()
+        state = row["status"] if row else None
         if not configured(platform):
             results.append({"platform": platform, "status": "skipped", "detail": "keys not set in .env"})
-        elif not dry_run and state_of(con, draft_id, platform) in ("posted", "posting") :
-            results.append({"platform": platform, "status": state_of(con, draft_id, platform), "detail": "already done"})
-        elif not dry_run and state_of(con, draft_id, platform) == "failed" and not retry:
+        elif not dry_run and state == "posted":
+            results.append({"platform": platform, "status": "posted", "detail": "already done"})
+        elif not dry_run and state == "posting" and row["updated_at"] >= cutoff:
+            results.append({"platform": platform, "status": "posting", "detail": "in progress"})
+        elif not dry_run and state == "failed" and not retry:
             results.append({"platform": platform, "status": "failed", "detail": "failed earlier; use retry"})
         else:
-            todo.append(platform)
+            todo.append(platform)   # new, retried after a failure, or a "posting" row abandoned long ago
     if not todo and not dry_run:
         return results
 
-    content = make_content(con, d, listing, use_llm)
-    tags = json.loads(d["tags"] or "[]")
-    video_path = OUT_DIR / f"draft-{draft_id}.mp4"
-
     if dry_run:
+        images = image_urls(listing) or store_images(con, draft_id, listing)
+        content = make_content(con, d, listing, use_llm)
         plan = {"platform": "dry-run", "status": "preview", "caption": content["caption"],
                 "yt_title": content["yt_title"], "caption_source": content["source"], "images": images,
                 "would_post_to": todo}
-        if "youtube" in todo or not todo:
+        if images and ("youtube" in todo or not todo):
             try:
-                plan["video"] = str(make_video(images, video_path))
+                plan["video"] = str(make_video(images, OUT_DIR / f"draft-{draft_id}.mp4"))
             except SocialError as e:
                 plan["video_error"] = str(e)
         return results + [plan]
 
+    claimed = []
     for platform in todo:
-        if not claim(con, draft_id, platform, retry):
+        if claim(con, draft_id, platform, retry=True):   # True: an abandoned "posting" row may be taken over
+            claimed.append(platform)
+        else:
             results.append({"platform": platform, "status": "skipped", "detail": "another run owns it"})
-            continue
+    if not claimed:
+        return results
+
+    try:   # preparation shared by both platforms
+        images = image_urls(listing) or store_images(con, draft_id, listing)
+        if not images:
+            raise SocialError("This listing has no product image to post.")
+        content = make_content(con, d, listing, use_llm)
+    except Exception as e:
+        for platform in claimed:
+            finish(con, draft_id, platform, "failed", error=str(e)[:500])
+            results.append({"platform": platform, "status": "failed", "error": redact(e)})
+        return results
+
+    tags = json.loads(d["tags"] or "[]")
+    video_path = OUT_DIR / f"draft-{draft_id}.mp4"
+    for platform in claimed:
         try:
             if platform == "instagram":
                 ext_id, url = post_instagram(content["caption"], images[0])
@@ -366,24 +450,25 @@ def post_draft(con, draft_id, platforms=None, retry=False, dry_run=False, use_ll
                 video = make_video(images, video_path)
                 description = content["caption"] + "\n\n#Shorts"
                 ext_id, url = post_youtube(content["yt_title"], description, video, [t for t in tags])
-            finish(con, draft_id, platform, "posted", url=url, external_id=ext_id, caption=content["caption"])
-            results.append({"platform": platform, "status": "posted", "url": url})
         except Exception as e:
             finish(con, draft_id, platform, "failed", error=str(e)[:500], caption=content["caption"])
-            results.append({"platform": platform, "status": "failed", "error": str(e)})
+            results.append({"platform": platform, "status": "failed", "error": redact(e)})
+        else:   # outside the try: once the platform has the post, nothing here may mark it failed
+            finish(con, draft_id, platform, "posted", url=url, external_id=ext_id, caption=content["caption"])
+            results.append({"platform": platform, "status": "posted", "url": url})
     return results
 
 
-def start(draft_id, retry=False):
+def start(draft_id, retry=False, platforms=None):
     """Run post_draft in the background. Never raises. The thread is not a daemon, so a command-line
     run waits for it instead of exiting in the middle of an upload."""
     def run():
         try:
             con = db.connect()
-            post_draft(con, draft_id, retry=retry)
+            post_draft(con, draft_id, platforms=platforms, retry=retry)
         except Exception as e:
             try:
-                db.log_action(db.connect(), "social_error", f"draft_id={draft_id} {e}")
+                db.log_action(db.connect(), "social_error", f"draft_id={draft_id} {redact(e)}")
             except Exception:
                 pass
     threading.Thread(target=run, name=f"social-{draft_id}").start()
@@ -453,8 +538,7 @@ def main():
     if args.youtube_login:
         return youtube_login()
     if args.pause or args.resume:
-        db.set_setting(con, "social_paused", "1" if args.pause else "0")
-        db.log_action(con, "social_paused" if args.pause else "social_resumed", "by=cli")
+        set_paused(con, args.pause)
         return print("Social posting is now " + ("PAUSED." if args.pause else "ON (when SOCIAL_AUTOPOST=1 or run by hand)."))
     if args.status or args.draft_id is None:
         print(f"paused: {is_paused(con)} | autopost: {os.getenv('SOCIAL_AUTOPOST') == '1'} | "
