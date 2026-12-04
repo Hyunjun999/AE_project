@@ -114,10 +114,7 @@ function toast(message, isError = false, ms = 3200) {
 
 const ACTIONS = { draft_approved: 'Draft approved', draft_rejected: 'Draft rejected', draft_deleted: 'Draft deleted',
   draft_listed: 'Listed in the store', draft_described: 'Introduction written by the agent', drafts_generated: 'Drafts created', gate0_reject: 'Stopped at the price floor',
-  chat: 'Question asked', sourcing_run: 'Products searched', social_requested: 'Social post requested',
-  social_posted: 'Posted to social media', social_failed: 'Social post failed', social_error: 'Social post error',
-  social_paused: 'Social posting paused', social_resumed: 'Social posting resumed',
-  social_caption_fallback: 'Caption written without the agent' };
+  chat: 'Question asked', sourcing_run: 'Products searched' };
 
 function head(title, sub, ...actions) {
   return h('div', { class: 'head' },
@@ -957,107 +954,6 @@ async function ask() {
   }
 }
 
-// ---------------------------------------------------------------- YouTube & Instagram
-const PLATFORM_NAMES = { youtube: 'YouTube Shorts', instagram: 'Instagram' };
-let socialTimer = null;
-
-// One line of the setup checklist: a tick or a cross, what it is, and how to fix it.
-function setupItem(ok, title, detail, fix) {
-  return h('li', { class: ok ? 'ok' : 'missing' },
-    h('span', { class: 'mark', 'aria-hidden': 'true' }, ok ? '✓' : '!'),
-    h('div', {}, h('strong', {}, title), h('span', {}, detail), !ok && fix ? h('code', {}, fix) : null));
-}
-
-function postCell(p, platform, ready) {
-  const label = PLATFORM_NAMES[platform];
-  if (!p) {
-    return h('div', { class: 'post-cell' }, h('span', { class: 'post-name' }, label),
-      h('span', { class: `pill ${ready ? 'idle' : 'off'}` }, ready ? 'Not posted yet' : 'Not set up'));
-  }
-  const pill = p.status === 'posting' && p.stale ? ['bad', 'Stuck: no answer for 30 minutes']
-    : ({ posted: ['done', 'Posted'], posting: ['busy', 'Posting…'], failed: ['bad', 'Failed'] }[p.status] || ['idle', p.status]);
-  const body = [];
-  if (p.status === 'posted' && p.url) body.push(h('a', { href: p.url, target: '_blank', rel: 'noopener' }, `Open on ${platform === 'youtube' ? 'YouTube' : 'Instagram'}`));
-  if (p.status === 'posted' && platform === 'youtube' && p.external_id) {
-    body.push(h('div', { class: 'short-frame' }, h('iframe', { src: `https://www.youtube.com/embed/${encodeURIComponent(p.external_id)}`,
-      title: `YouTube Short ${p.external_id}`, loading: 'lazy', allowfullscreen: true })));
-  }
-  if (p.status === 'failed' && p.error) body.push(h('p', { class: 'post-error' }, p.error));
-  return h('div', { class: 'post-cell' }, h('span', { class: 'post-name' }, label),
-    h('span', { class: `pill ${pill[0]}` }, pill[1]), p.updated_at ? h('span', { class: 'muted small' }, when(p.updated_at).slice(5, 16)) : null, ...body);
-}
-
-async function social() {
-  clearTimeout(socialTimer);
-  if (state.snap) {
-    paint('social', head('YouTube & Instagram'), h('div', { class: 'empty' }, h('h3', {}, 'Managed on the team\'s desk'),
-      h('p', {}, 'Social posts are made from the desk itself, so this read-only page does not show them.')));
-    return;
-  }
-  const [r] = await Promise.all([api('/api/social'), refreshOverview()]);
-  const s = r.ready;
-  const ytReady = s.platforms.includes('youtube') && s.youtube.client && s.youtube.login && s.ffmpeg;
-  const igReady = s.platforms.includes('instagram') && s.instagram.token;
-
-  const pause = h('button', { class: `btn ${s.paused ? 'primary' : ''}`, type: 'button' }, s.paused ? 'Resume posting' : 'Pause all posting');
-  pause.addEventListener('click', async () => {
-    pause.disabled = true;
-    try { await api('/api/social/pause', { body: { paused: !s.paused } }); await social(); } catch (err) { toast(err.message, true); pause.disabled = false; }
-  });
-
-  const setup = h('section', { class: 'panel' },
-    h('div', { class: 'panel-head' }, h('h2', {}, icon('play'), 'Setup'), pause),
-    h('p', { class: 'panel-sub' }, 'Keys live in backend/.env on the desk PC; this page only shows whether each one is there.'),
-    h('ul', { class: 'setup-list' },
-      setupItem(s.youtube.client, 'YouTube app keys', 'YT_CLIENT_ID and YT_CLIENT_SECRET', 'add them to backend/.env'),
-      setupItem(s.youtube.login, 'YouTube channel login', 'YT_REFRESH_TOKEN, from a one-time sign-in with the channel account', 'python social.py --youtube-login'),
-      setupItem(s.ffmpeg, 'Video maker', 'ffmpeg turns the product pictures into a 15-second vertical video', 'sudo apt install -y ffmpeg'),
-      setupItem(s.instagram.token, 'Instagram account', 'IG_USER_ID and IG_ACCESS_TOKEN, from a professional account and a Meta app', 'add them to backend/.env'),
-      setupItem(s.autopost, 'Post automatically after listing', s.autopost ? 'On: every newly listed product is posted' : 'Off: posts are made from this page only', 'SOCIAL_AUTOPOST=1 in backend/.env'),
-      setupItem(s.store_url, 'Store link in captions', 'STORE_URL, so each caption links to the product', 'STORE_URL=https://smartstore.naver.com/<store id>')),
-    h('p', { class: 'list-hint' }, `YouTube uploads are set to "${s.youtube.privacy}". Google keeps videos uploaded through an app that has not passed its audit private whatever this says; a private Short plays only for the signed-in channel owner.`));
-
-  const cards = r.products.map((p) => {
-    const ytPost = p.posts.youtube, igPost = p.posts.instagram;
-    const running = (x) => x && x.status === 'posting' && !x.stale;
-    const retryable = (x) => x && (x.status === 'failed' || (x.status === 'posting' && x.stale));
-    // A platform can be posted to when it is set up and has no post yet, or its last attempt failed or got stuck.
-    const open = [[ytReady, ytPost], [igReady, igPost]].filter(([ok, post]) => ok && (!post || retryable(post)));
-    const button = h('button', { class: 'btn primary', type: 'button' }, open.some(([, post]) => retryable(post)) ? 'Retry' : 'Post now');
-    const why = s.paused ? 'Posting is paused.' : open.length ? ''
-      : [ytPost, igPost].some(running) ? 'Posting now…'
-      : ytReady || igReady ? 'Posted everywhere that is set up.' : 'Set up YouTube or Instagram first.';
-    button.disabled = Boolean(why);
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      try { const res = await api(`/api/drafts/${p.id}/social`, { body: {} }); toast(res.message); setTimeout(() => social().catch(() => {}), 1500); }
-      catch (err) { toast(err.message, true, 9000); button.disabled = false; }
-    });
-    const caption = [ytPost, igPost].map((x) => x && x.caption).find(Boolean);
-    return h('article', { class: 'ticket social-card' },
-      h('div', { class: 'ticket-body' },
-        h('div', { class: 'ticket-main' },
-          p.thumb ? h('img', { class: 'ticket-pic small', src: p.thumb, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
-          h('div', { class: 'ticket-text' },
-            h('p', { class: 'list-title' }, p.title),
-            h('p', { class: 'source-name' }, `Draft ${p.id} · store no. ${p.store_no || '–'} · ${p.display === 'ON' ? 'on display' : 'hidden in the store'}`))),
-        h('div', { class: 'post-grid' }, postCell(ytPost, 'youtube', ytReady), postCell(igPost, 'instagram', igReady)),
-        caption ? h('details', { class: 'caption' }, h('summary', {}, 'Caption'), h('p', {}, caption)) : null),
-      h('div', { class: 'ticket-stub' }, button, h('span', { class: 'note' }, why)));
-  });
-
-  paint('social',
-    head('YouTube & Instagram', 'Each product in the store gets a 15-second vertical video for YouTube Shorts and a post on Instagram. Nothing is posted until the keys below are set.'),
-    setup,
-    h('h2', {}, `Products in the store (${r.products.length})`),
-    r.products.length ? h('div', { class: 'ticket-grid' }, cards)
-      : h('div', { class: 'empty' }, h('h3', {}, 'Nothing is in the store yet'), h('p', {}, 'Products appear here once they are approved and listed.')));
-
-  if (r.products.some((p) => Object.values(p.posts).some((x) => x.status === 'posting' && !x.stale))) {
-    socialTimer = setTimeout(() => { if (currentView() === 'social') social().catch(() => {}); }, 10000);   // follow a post in progress
-  }
-}
-
 // ---------------------------------------------------------------- Activity
 async function activity() {
   const [rows] = await Promise.all([api('/api/activity?limit=100'), refreshOverview()]);
@@ -1073,8 +969,8 @@ async function activity() {
 }
 
 // ---------------------------------------------------------------- router
-const views = { today, sourcing, approvals, store, price, ask, activity, social };
-const TITLES = { today: 'Dashboard', sourcing: 'Sourcing', approvals: 'Approvals', store: 'Store', price: 'Price check', ask: 'Ask the agent', activity: 'Activity', social: 'YouTube & Instagram' };
+const views = { today, sourcing, approvals, store, price, ask, activity };
+const TITLES = { today: 'Dashboard', sourcing: 'Sourcing', approvals: 'Approvals', store: 'Store', price: 'Price check', ask: 'Ask the agent', activity: 'Activity' };
 
 function setMenu(open) {
   document.body.classList.toggle('nav-open', open);
