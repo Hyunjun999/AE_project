@@ -1,0 +1,118 @@
+"""Naver search ads (ads.naver.com): spend, impressions, clicks and conversions for the desk's dashboard.
+
+Read-only. Uses the Naver Search Ad API (https://api.searchad.naver.com), signed the way Naver's own sample
+does (naver/searchad-apidoc, python-sample/examples/signaturehelper.py). Keys come from the ads system:
+Tools > API manager. Put them in backend/.env:
+
+    NAVER_AD_API_KEY=...        # "access license"
+    NAVER_AD_SECRET_KEY=...     # "secret key"
+    NAVER_AD_CUSTOMER_ID=...    # the ad account's customer id
+    NAVER_ADS_URL=https://ads.naver.com/manage/ad-accounts/<id>/dashboard   # optional: the dashboard link
+
+Command line:
+    python ads.py               # print today's and the last 7 days' figures
+"""
+import base64
+import datetime as dt
+import hashlib
+import hmac
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+import requests
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).with_name(".env"))
+BASE = "https://api.searchad.naver.com"
+FIELDS = ["impCnt", "clkCnt", "salesAmt", "ccnt"]   # impressions, clicks, spend (KRW), conversions
+CACHE_SECONDS = 300
+KST = dt.timezone(dt.timedelta(hours=9))
+_cache = {"at": 0.0, "data": None}
+_lock = threading.Lock()
+
+
+class AdsError(Exception):
+    pass
+
+
+def configured():
+    return all(os.getenv(k) for k in ("NAVER_AD_API_KEY", "NAVER_AD_SECRET_KEY", "NAVER_AD_CUSTOMER_ID"))
+
+
+def signature(timestamp, method, uri, secret):
+    """base64(HMAC-SHA256(secret, "{timestamp}.{method}.{uri}")), as in Naver's signaturehelper.py."""
+    message = f"{timestamp}.{method}.{uri}"
+    return base64.b64encode(hmac.new(secret.encode(), message.encode(), hashlib.sha256).digest()).decode()
+
+
+def call(method, uri, params=None):
+    timestamp = str(int(time.time() * 1000))
+    headers = {"Content-Type": "application/json; charset=UTF-8", "X-Timestamp": timestamp,
+               "X-API-KEY": os.environ["NAVER_AD_API_KEY"], "X-Customer": str(os.environ["NAVER_AD_CUSTOMER_ID"]),
+               "X-Signature": signature(timestamp, method, uri, os.environ["NAVER_AD_SECRET_KEY"])}
+    try:
+        r = requests.request(method, BASE + uri, params=params, headers=headers, timeout=30)
+    except requests.RequestException as e:   # the message would quote the request; keep only the kind
+        raise AdsError(f"Naver Ads did not answer ({type(e).__name__})")
+    if r.status_code >= 400:
+        try:
+            body = r.json()
+            detail = body.get("title") or body.get("message") or body.get("detail") or str(body)[:160]
+        except ValueError:
+            detail = r.text[:160]
+        raise AdsError(f"Naver Ads answered {r.status_code}: {detail}")
+    return r.json()
+
+
+def campaign_ids():
+    return [c["nccCampaignId"] for c in call("GET", "/ncc/campaigns") if c.get("nccCampaignId")]
+
+
+def totals(ids, since, until):
+    """Sum the fields over all campaigns for since..until (dates, inclusive)."""
+    if not ids:
+        return {k: 0 for k in FIELDS}
+    rows = call("GET", "/stats", params={"ids": ",".join(ids), "fields": json.dumps(FIELDS),
+                                         "timeRange": json.dumps({"since": since.isoformat(), "until": until.isoformat()})})
+    sums = {k: 0 for k in FIELDS}
+    for row in (rows.get("data") if isinstance(rows, dict) else rows) or []:
+        for k in FIELDS:
+            try:
+                sums[k] += float(row.get(k) or 0)
+            except (TypeError, ValueError):
+                pass
+    return {k: round(v) for k, v in sums.items()}
+
+
+def shaped(t):
+    clicks, shows, spend = t["clkCnt"], t["impCnt"], t["salesAmt"]
+    return {"impressions": shows, "clicks": clicks, "spend": spend, "conversions": t["ccnt"],
+            "ctr": round(clicks / shows * 100, 2) if shows else 0.0, "cpc": round(spend / clicks) if clicks else 0}
+
+
+def summary(max_age=CACHE_SECONDS):
+    """{'configured', 'url', 'today', 'week', 'campaigns', 'fetched_at'} or with 'error'. Never raises."""
+    url = os.getenv("NAVER_ADS_URL", "")
+    if not configured():
+        return {"configured": False, "url": url}
+    with _lock:
+        if _cache["data"] is not None and time.time() - _cache["at"] < max_age:
+            return _cache["data"]
+        try:
+            ids = campaign_ids()
+            today = dt.datetime.now(KST).date()
+            data = {"configured": True, "url": url, "campaigns": len(ids),
+                    "today": shaped(totals(ids, today, today)),
+                    "week": shaped(totals(ids, today - dt.timedelta(days=6), today)),
+                    "fetched_at": time.strftime("%H:%M")}
+        except (AdsError, KeyError, TypeError, ValueError) as e:
+            return {"configured": True, "url": url, "error": str(e) if isinstance(e, AdsError) else f"Unexpected answer ({type(e).__name__})"}
+        _cache.update(at=time.time(), data=data)
+        return data
+
+
+if __name__ == "__main__":
+    print(json.dumps(summary(max_age=0), ensure_ascii=False, indent=2))

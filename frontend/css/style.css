@@ -532,3 +532,19 @@ select:focus { border-color: var(--ink); outline: none; }
 .listed .muted { font-weight: 400; font-size: 0.9rem; }
 a.btn { color: var(--ink); text-decoration: none; display: inline-block; }
 a.btn.primary { color: #fff; }
+
+/* ---------------------------------------------------------------- Naver Ads on the dashboard hero */
+.ads-strip { position: relative; z-index: 1; margin-top: var(--s5); padding: var(--s4) var(--s5); border-radius: 14px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); }
+.ads-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2) var(--s4); }
+.ads-head strong { font-size: 1rem; color: #fff; }
+.ads-head span { color: #8fa3bd; font-size: 0.88rem; }
+.ads-link { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--tape); font-weight: 600; font-size: 0.9rem; text-decoration: none; }
+.ads-link .ico { width: 15px; height: 15px; }
+.ads-link:hover { text-decoration: underline; }
+.ads-cells { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s3); margin-top: var(--s3); }
+.ads-cell { display: flex; flex-direction: column; gap: 2px; padding-left: var(--s3); border-left: 2px solid rgba(255, 255, 255, 0.14); }
+.ads-cell span { color: #c9d4e3; font-size: 0.85rem; }
+.ads-cell strong { font-family: "Bricolage Grotesque", "IBM Plex Sans KR", sans-serif; font-size: 1.7rem; line-height: 1.15; color: #fff; }
+.ads-cell small { color: #8fa3bd; font-size: 0.8rem; }
+.ads-strip.off .ads-head span { color: #c9d4e3; }
+@media (max-width: 900px) { .ads-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

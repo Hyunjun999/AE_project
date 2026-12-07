@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import ads
 import agent
 import db
 import drafts
@@ -63,6 +64,7 @@ def overview(_query, body):
     orders.sync(con)
     return {
         "store": with_margins(store.snapshot()),
+        "ads": ads.summary(),   # Naver search ads; {"configured": False} until the keys are in .env
         "orders": orders.tally(con),
         "mission": MISSION,
         "drafts": db.draft_counts(con),

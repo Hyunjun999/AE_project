@@ -136,14 +136,13 @@ async function refreshOverview() {
     badge.textContent = o.drafts.pending;
   }
 
-  // Mission card at the foot of the menu.
-  const goal = o.mission.orders, count = o.orders.count, left = daysLeft(o.mission.deadline);
+  // Orders card at the foot of the menu.
+  const count = o.orders.count, left = daysLeft(o.mission.deadline);
   document.getElementById('side-orders').textContent = count;
-  document.getElementById('side-goal').textContent = `of ${goal} orders`;
-  document.getElementById('side-fill').style.width = `${Math.min(100, goal ? (count / goal) * 100 : 0)}%`;
+  document.getElementById('side-goal').textContent = count === 1 ? 'order so far' : 'orders so far';
   document.getElementById('side-foot').textContent = state.snap
     ? `Read-only copy. Data from ${when(state.snap.exported_at)}.`
-    : `${plural(left, 'day', 'days')} left · goal ${longDate(o.mission.deadline)}`;
+    : `${plural(left, 'day', 'days')} left · until ${longDate(o.mission.deadline)}`;
 
   const avatar = document.getElementById('avatar');
   avatar.textContent = (o.reviewer || '·').trim().charAt(0) || '·';
@@ -183,16 +182,37 @@ function daysLeft(deadline) {
   return Math.max(0, Math.ceil((end - Date.now()) / DAY));
 }
 
-function ring(count, goal) {
+// The order count in a ring. The ring shows how much of the period to the goal date is still left.
+function ring(count, share) {
   const r = 54, c = 2 * Math.PI * r;
-  const share = Math.max(0, Math.min(1, goal ? count / goal : 0));
-  const node = h('div', { class: 'ring', role: 'img', 'aria-label': `${count} of ${goal} orders` });
+  const node = h('div', { class: 'ring', role: 'img', 'aria-label': `${count} ${count === 1 ? 'order' : 'orders'} so far` });
   node.innerHTML =
     `<svg viewBox="0 0 132 132" aria-hidden="true"><circle class="ring-track" cx="66" cy="66" r="${r}"/>` +
     `<circle class="ring-fill" cx="66" cy="66" r="${r}" stroke-dasharray="${c.toFixed(1)}" ` +
     `stroke-dashoffset="${(c * (1 - share)).toFixed(1)}" style="--full:${c.toFixed(1)}"/></svg>`;
-  node.append(h('div', { class: 'ring-num' }, h('strong', {}, count), h('span', {}, `of ${goal} orders`)));
+  node.append(h('div', { class: 'ring-num' }, h('strong', {}, count), h('span', {}, count === 1 ? 'order so far' : 'orders so far')));
   return node;
+}
+
+// Naver ads on the front page: the last 7 days' spend, impressions, clicks and conversions, with today's beside them.
+function adsStrip(a) {
+  if (!a) return null;
+  const link = a.url ? h('a', { class: 'ads-link', href: a.url, target: '_blank', rel: 'noopener' }, 'Open Naver Ads', icon('arrow')) : null;
+  if (!a.configured || a.error) {
+    return h('div', { class: 'ads-strip off' }, h('div', { class: 'ads-head' }, h('strong', {}, 'Naver Ads'),
+      h('span', {}, a.error ? `Could not read the ad figures: ${a.error}` : 'Spend, impressions and clicks appear here once the ad API keys are added.'), link));
+  }
+  const w = a.week, t = a.today;
+  const cell = (label, value, sub) => h('div', { class: 'ads-cell' }, h('span', {}, label), h('strong', {}, value), h('small', {}, sub));
+  return h('div', { class: 'ads-strip' },
+    h('div', { class: 'ads-head' }, h('strong', {}, 'Naver Ads · last 7 days'),
+      h('span', {}, `${plural(a.campaigns, 'campaign', 'campaigns')} · updated ${a.fetched_at}`), link),
+    h('div', { class: 'ads-cells' },
+      cell('Spend', `${won(w.spend)} KRW`, `today ${won(t.spend)} KRW`),
+      cell('Impressions', won(w.impressions), `today ${won(t.impressions)}`),
+      cell('Clicks', won(w.clicks), `today ${won(t.clicks)}`),
+      cell('Click rate', `${w.ctr}%`, `${won(w.cpc)} KRW a click`),
+      cell('Conversions', won(w.conversions), `today ${won(t.conversions)}`)));
 }
 
 function belt(d) {
@@ -249,15 +269,15 @@ async function today() {
   const o = await refreshOverview();
   const [pending, log] = await Promise.all([api('/api/drafts?status=pending'), api('/api/activity?limit=6')]);
   const d = o.drafts;
-  const goal = o.mission.orders;
   const count = o.orders.count;
   const left = daysLeft(o.mission.deadline);
-  const toGo = Math.max(0, goal - count);
   const recent = o.orders.by_day.slice(-7).reduce((sum, x) => sum + x.n, 0) / 7;
+  const start = new Date((o.orders.since || o.mission.deadline).slice(0, 10) + 'T00:00:00+09:00');
+  const end = new Date(o.mission.deadline + 'T23:59:59+09:00');
+  const timeLeft = Math.max(0, Math.min(1, (end - Date.now()) / Math.max(1, end - start)));
 
-  const pace = toGo === 0 ? 'The goal is met.'
-    : left === 0 ? `${toGo} short of the goal, and the deadline has passed.`
-    : `${toGo} to go, which is ${(toGo / left).toFixed(1)} a day. The last 7 days averaged ${recent.toFixed(1)} a day.`;
+  const pace = left === 0 ? `The goal date has passed. The last 7 days averaged ${recent.toFixed(1)} orders a day.`
+    : `The last 7 days averaged ${recent.toFixed(1)} orders a day.`;
   const waiting = d.pending > 0
     ? `${plural(d.pending, 'draft is', 'drafts are')} waiting for ${state.snap ? "the team's" : 'your'} approval.`
     : (state.snap ? 'No drafts are waiting for approval.' : 'Nothing is waiting for you.');
@@ -310,14 +330,15 @@ async function today() {
   paint('today', 
     h('section', { class: 'board' },
       h('div', { class: 'board-main' },
-        ring(count, goal),
+        ring(count, timeLeft),
         h('div', { class: 'board-copy' },
-          h('p', { class: 'lede' }, `${plural(left, 'day', 'days')} left to reach ${goal} orders.`),
+          h('p', { class: 'lede' }, `${plural(left, 'day', 'days')} left until ${longDate(o.mission.deadline)}.`),
           h('p', { class: 'lede-sub' }, pace),
           h('p', { class: 'lede-sub' }, waiting, ' ',
             d.pending > 0 ? h('a', { href: '#/approvals' }, state.snap ? 'See the drafts' : 'Review drafts') : ''),
           h('p', { class: 'board-foot' }, `Goal date ${longDate(o.mission.deadline)}.` + (o.orders.since ? ` Orders counted since ${longDate(o.orders.since)}.` : ''))),
         quick),
+      adsStrip(o.ads),
       belt(d)),
 
     h('div', { class: 'kpis' },
