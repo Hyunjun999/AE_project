@@ -348,6 +348,130 @@ def set_keyword(keyword_id, action, value, by):
     raise AdsChangeError(f"Unknown keyword action '{action}'.")
 
 
+# ---------------------------------------------------------------- new campaigns with several products
+def _fit(words, limit):
+    """Join words until the limit; never cut a word in half."""
+    out = ""
+    for w in words:
+        nxt = f"{out} {w}".strip()
+        if len(nxt) > limit:
+            break
+        out = nxt
+    return out
+
+
+def product_suggestions(channel_nos):
+    """Starting values for ads about these store products: group name, keywords, ad title and description,
+    taken from the desk draft each product was listed from (its search keyword, tags and introduction)."""
+    import json as _json
+    import store
+    shop = store.snapshot()
+    by_channel = {str(p.get("channel")): p for p in shop.get("products") or []}
+    con = db.connect()
+    drafts_by_channel = {}
+    for row in con.execute(db.DRAFT_SELECT + "WHERE d.status = 'published'"):
+        try:
+            drafts_by_channel[str(_json.loads(row["listing"]).get("channel_product_no"))] = row
+        except (TypeError, ValueError):
+            pass
+    out = []
+    for no in [str(n) for n in channel_nos][:20]:
+        p, d = by_channel.get(no), drafts_by_channel.get(no)
+        if not p:
+            continue
+        title = p.get("name") or ""
+        words = title.split()
+        tags = _json.loads(d["tags"]) if d and d["tags"] else []
+        main = (d["keyword1"] or "").replace(" ", "") if d else ""
+        # The search keyword, the word before it in the title joined to it (극세사+수면바지), and tags of 3+ letters:
+        # one-word tags such as 여성 or 겨울 are broad and dear.
+        pairs = [words[i - 1] + w for i, w in enumerate(words) if i and main and main in w]
+        keywords = list(dict.fromkeys(k for k in [main] + pairs + [t.replace(" ", "") for t in tags if len(t.replace(" ", "")) >= 3] if k))
+        intro = [x.strip() for x in ((d["description"] if d else "") or "").splitlines() if x.strip()]
+        description = _fit(", ".join(intro).replace(",", " ").split(), 45) if intro else _fit(words, 45)
+        if len(description) < 20:
+            description = _fit((description + " 스마트스토어 무료배송 상품").split(), 45)
+        out.append({"channel": no, "name": title, "price": p.get("price"), "image": p.get("image"),
+                    "group_name": _fit(words, 20) or title[:20], "keywords": keywords[:10],
+                    "headline": _fit(words, 15) or title[:15], "description": description})
+    return out
+
+
+def create_campaign(form, by):
+    """A new campaign with one ad group per chosen product (power link) or one group with all products (shopping).
+    It is made switched off; a person switches it on with the usual confirmation."""
+    kind = form.get("type")
+    if kind not in ("WEB_SITE", "SHOPPING"):
+        raise AdsChangeError("Choose power link or shopping.")
+    name = " ".join(str(form.get("name") or "").split())
+    if not 1 <= len(name) <= 30:
+        raise AdsChangeError("The campaign name must be 1-30 characters.")
+    budget = _whole(form.get("daily_budget"), "daily budget", 100, MAX_DAILY_BUDGET)
+    bid = _whole(form.get("bid"), "bid", MIN_BID[kind], MAX_BID)
+    today = dt.datetime.now(ads.KST).date()
+    try:
+        end = dt.date.fromisoformat(form.get("until") or LAST_DAY.isoformat())
+    except ValueError:
+        raise AdsChangeError("The end date must look like 2026-12-15.")
+    if not today <= end <= LAST_DAY:
+        raise AdsChangeError(f"The end date must be between today and {LAST_DAY.isoformat()}.")
+    items = [x for x in (form.get("products") or []) if isinstance(x, dict)][:20]
+    if not items:
+        raise AdsChangeError("Choose at least one product.")
+    if kind == "SHOPPING":
+        keys = [str(x.get("reference_key") or "").strip() for x in items]
+        if not all(k.isdigit() and 8 <= len(k) <= 14 for k in keys):
+            raise AdsChangeError("Every product needs its Naver Shopping number (8-14 digits).")
+    site, mall = channels()
+    if (kind == "WEB_SITE" and not site) or (kind == "SHOPPING" and not mall):
+        raise AdsChangeError("The ad account has no store channel for this kind of campaign.")
+
+    camp = ads.call("POST", "/ncc/campaigns", body={
+        "customerId": int(os.getenv("NAVER_AD_CUSTOMER_ID", "0")), "name": name, "campaignTp": kind,
+        "useDailyBudget": True, "dailyBudget": budget, "deliveryMethod": "STANDARD", "usePeriod": True,
+        "periodStartDt": _kst_midnight_utc(today), "periodEndDt": _kst_midnight_utc(end + dt.timedelta(days=1))})
+    cid = camp["nccCampaignId"]
+    try:   # switched off before anything that could show is added
+        fresh = ads.call("GET", f"/ncc/campaigns/{cid}")
+        fresh["userLock"] = True
+        ads.call("PUT", f"/ncc/campaigns/{cid}", params={"fields": "userLock"}, body=fresh)
+    except Exception as e:
+        try:
+            ads.call("DELETE", f"/ncc/campaigns/{cid}")
+        except Exception:
+            pass
+        raise AdsChangeError(f"The campaign was not made: it could not be switched off first ({e}).")
+
+    made, failed = 0, []
+    if kind == "WEB_SITE":
+        for item in items:
+            try:
+                create_adgroup(cid, {**item, "bid": bid}, by)
+                made += 1
+            except (AdsChangeError, ads.AdsError) as e:
+                failed.append(f"{item.get('name') or item.get('product')}: {str(e).rstrip('.')}")
+    else:
+        try:
+            group = ads.call("POST", "/ncc/adgroups", body={"nccCampaignId": cid, "name": _fit(name.split(), 30) or name,
+                                                             "adgroupType": "SHOPPING", "pcChannelId": mall,
+                                                             "mobileChannelId": mall, "bidAmt": bid, "useDailyBudget": False})
+            try:
+                ads.call("POST", "/ncc/ads", params={"isList": "true"}, body=[
+                    {"nccAdgroupId": group["nccAdgroupId"], "type": "SHOPPING_PRODUCT_AD", "referenceKey": k, "ad": {},
+                     "adAttr": {"bidAmt": bid, "useGroupBidAmt": True}} for k in keys])
+                made = len(keys)
+            except Exception:
+                ads.call("DELETE", f"/ncc/adgroups/{group['nccAdgroupId']}")
+                raise
+        except (AdsChangeError, ads.AdsError) as e:
+            failed.append(str(e))
+    _forget()
+    _log("ads_campaign_new", f"campaign={name} type={kind} budget={budget} until={end.isoformat()} products={made}/{len(items)}", by)
+    note = f" Not added: {'; '.join(failed)[:300]}." if failed else ""
+    return (f"Made campaign {name}, switched off, with {made} of {len(items)} products.{note} "
+            "Switch it on from the list when you are ready; Naver reviews new ads first.")
+
+
 # ---------------------------------------------------------------- shopping product ads
 def add_product_ad(adgroup_id, reference_key, by):
     """Advertise one store product in a shopping ad group. Naver's API cannot look up a product's Naver Shopping
@@ -395,6 +519,7 @@ ROUTES_GET = [
     (re.compile(r"^/api/ads/campaigns/([\w-]+)/adgroups$"), lambda m, q, b: adgroups(m[1])),
     (re.compile(r"^/api/ads/adgroups/([\w-]+)/keywords$"), lambda m, q, b: keywords(m[1])),
     (re.compile(r"^/api/ads/keyword-tool$"), lambda m, q, b: keyword_tool((q.get("hint") or [""])[0])),
+    (re.compile(r"^/api/ads/product-suggestions$"), lambda m, q, b: product_suggestions((q.get("channels") or [""])[0].split(","))),
 ]
 
 
@@ -417,6 +542,7 @@ def _adgroup_post(m, q, b):
 
 
 ROUTES_POST = [
+    (re.compile(r"^/api/ads/campaigns$"), lambda m, q, b: create_campaign(b, b["_user"])),
     (re.compile(r"^/api/ads/campaigns/([\w-]+)$"), _campaign_post),
     (re.compile(r"^/api/ads/campaigns/([\w-]+)/adgroups$"), lambda m, q, b: create_adgroup(m[1], b, b["_user"])),
     (re.compile(r"^/api/ads/adgroups/([\w-]+)$"), _adgroup_post),

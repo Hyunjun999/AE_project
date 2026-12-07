@@ -1219,7 +1219,15 @@ async function adsPage() {
     return;
   }
   const [r] = await Promise.all([api(`/api/ads?range=${key}`), refreshOverview()]);
+  state.adsReport = r;
   const link = r.url ? h('a', { class: 'btn', href: r.url, target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, 'Open Naver Ads') : null;
+  const wizardBox = h('div', {});
+  const newCampaign = h('button', { class: 'btn primary', type: 'button' }, 'New campaign');
+  newCampaign.addEventListener('click', () => {
+    if (wizardBox.firstChild) { wizardBox.replaceChildren(); newCampaign.textContent = 'New campaign'; return; }
+    wizardBox.replaceChildren(campaignWizard());
+    newCampaign.textContent = 'Close';
+  });
   if (!r.configured) {
     paint('ads', head('Naver Ads', null, link), h('div', { class: 'empty' }, h('h3', {}, 'The ad account is not connected'),
       h('p', {}, 'Add NAVER_AD_API_KEY, NAVER_AD_SECRET_KEY and NAVER_AD_CUSTOMER_ID (ads system: Tools > API manager) to backend/.env and restart the desk.')));
@@ -1236,7 +1244,8 @@ async function adsPage() {
   for (const c of r.campaigns) body.append(...adCampaignRows(c));
 
   paint('ads',
-    head('Naver Ads', `${r.label}: ${longDate(r.since)} to ${longDate(r.until)}. Read from Naver at ${r.fetched_at}; figures can lag a few hours. Every change here goes straight to Naver and is logged with your name.`, link),
+    head('Naver Ads', `${r.label}: ${longDate(r.since)} to ${longDate(r.until)}. Read from Naver at ${r.fetched_at}; figures can lag a few hours. Every change here goes straight to Naver and is logged with your name.`, newCampaign, link),
+    wizardBox,
     h('div', { class: 'chips' }, AD_RANGES.map(([k, label]) => h('button', {
       class: 'chip', 'aria-pressed': String(k === key), onclick: () => { state.adsRange = k; adsPage().catch((e) => toast(e.message, true)); },
     }, label))),
@@ -1421,28 +1430,113 @@ function keywordPicker(onAdd, label = 'Add the ticked keywords') {
   return h('div', { class: 'kw-picker' }, h('div', { class: 'inline-edit' }, hint, look), list, h('div', { class: 'inline-edit' }, typed, add));
 }
 
-// A new power link ad group: name, bid, the store product the ad links to, keywords, and the ad text.
+// Existing power link campaign: add ad groups for several products at once (one group per product).
 function newAdGroupForm(c) {
+  const bid = h('input', { type: 'number', min: 70, max: 1000, step: 10, value: 100, 'aria-label': 'Bid for the new groups' });
+  const builder = productAdsBuilder('WEB_SITE', async (items, button) => {
+    button.disabled = true;
+    let made = 0;
+    const problems = [];
+    for (const item of items) {   // one at a time: each group is made and checked on its own
+      try { await api(`/api/ads/campaigns/${c.id}/adgroups`, { body: { ...item, bid: Number(bid.value) } }); made += 1; }
+      catch (err) { problems.push(`${item.name}: ${err.message}`); }
+    }
+    toast(`${plural(made, 'ad group', 'ad groups')} made.` + (problems.length ? ` Not made: ${problems.join(' | ')}` : ''), Boolean(problems.length), problems.length ? 12000 : 5000);
+    await adsPage();
+  }, 'Make the ad groups');
+  return h('details', { class: 'new-group' }, h('summary', {}, 'Add ad groups for products'),
+    h('div', { class: 'inline-edit', style: 'margin-top:var(--s3)' }, h('label', {}, 'Bid for the new groups (KRW) ', bid)),
+    builder,
+    h('p', { class: 'list-hint' }, 'Each product gets its own ad group with its keywords and one text ad. They follow this campaign\'s on/off; Naver reviews new ads first.'));
+}
+
+// Choose store products (pictures, several at once), then check one ad per product before anything is made.
+// kind WEB_SITE: one ad group per product (name, keywords, ad title and description, filled in from its draft).
+// kind SHOPPING: one product ad each; Naver's API cannot find a product's Naver Shopping number, so it is typed.
+function productAdsBuilder(kind, onSubmit, submitLabel) {
   const products = ((state.overview.store || {}).products || []).filter((p) => p.status === 'SALE' && p.channel);
-  const name = h('input', { type: 'text', maxlength: 30, placeholder: 'e.g. 수면바지', 'aria-label': 'Ad group name' });
-  const bid = h('input', { type: 'number', min: 70, step: 10, value: 100, 'aria-label': 'Bid' });
-  const product = h('select', { 'aria-label': 'Product the ad links to' }, products.map((p) => h('option', { value: p.channel }, `${p.name} · ${won(p.price)} KRW`)));
-  const headline = h('input', { type: 'text', maxlength: 15, placeholder: 'up to 15 characters', 'aria-label': 'Ad title' });
-  const description = h('input', { type: 'text', maxlength: 45, placeholder: '20-45 characters', 'aria-label': 'Ad description' });
+  const picked = new Set();
+  const grid = h('div', { class: 'pick-grid' }, products.map((p) => {
+    const box = h('input', { type: 'checkbox', value: p.channel, 'aria-label': p.name });
+    box.addEventListener('change', () => { if (box.checked) picked.add(String(p.channel)); else picked.delete(String(p.channel)); next.textContent = `Next: check ${plural(picked.size, 'ad', 'ads')}`; next.disabled = !picked.size; });
+    return h('label', { class: 'pick-card' }, box,
+      p.image ? h('img', { src: p.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'no-pic' }),
+      h('span', { class: 'pick-name' }, p.name), h('small', {}, `${won(p.price)} KRW`));
+  }));
+  const next = h('button', { class: 'btn primary small', type: 'button', disabled: true }, 'Next: check 0 ads');
+  const rowsBox = h('div', { class: 'ad-rows' });
+  const submit = h('button', { class: 'btn primary', type: 'button', hidden: true }, submitLabel);
+  let rows = [];
+
+  next.addEventListener('click', async () => {
+    next.disabled = true;
+    try {
+      const r = await api(`/api/ads/product-suggestions?channels=${[...picked].join(',')}`);
+      rows = r.result.map((s) => adRow(kind, s));
+      rowsBox.replaceChildren(...rows.map((x) => x.node));
+      submit.hidden = !rows.length;
+    } catch (err) { toast(err.message, true, 9000); }
+    next.disabled = !picked.size;
+  });
+  submit.addEventListener('click', () => onSubmit(rows.map((x) => x.value()), submit));
+  return h('div', { class: 'ads-builder' },
+    h('p', { class: 'list-hint' }, products.length ? 'Tick the products to advertise.' : 'No products are on sale with a store number yet.'),
+    grid, h('div', { class: 'inline-edit' }, next), rowsBox, submit);
+}
+
+function adRow(kind, s) {
+  const head = h('div', { class: 'ad-row-head' },
+    s.image ? h('img', { src: s.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
+    h('strong', {}, s.name), h('small', { class: 'muted' }, ` · store no. ${s.channel}`));
+  if (kind === 'SHOPPING') {
+    const key = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Naver Shopping product number', 'aria-label': `Naver Shopping number of ${s.name}` });
+    return { node: h('div', { class: 'ad-row' }, head, h('label', {}, h('span', {}, 'Naver Shopping number'), key,
+      h('small', { class: 'muted' }, 'Find it in Naver Ads (shopping ad group > add product, search our store).'))),
+      value: () => ({ name: s.name, reference_key: key.value.trim() }) };
+  }
+  const name = h('input', { type: 'text', maxlength: 30, value: s.group_name, 'aria-label': 'Ad group name' });
+  const keywords = h('input', { type: 'text', value: s.keywords.join(', '), 'aria-label': 'Keywords' });
+  const headline = h('input', { type: 'text', maxlength: 15, value: s.headline, 'aria-label': 'Ad title' });
+  const description = h('input', { type: 'text', maxlength: 45, value: s.description, 'aria-label': 'Ad description' });
   const counter = h('small', { class: 'muted' });
-  const count = () => { counter.textContent = `title ${headline.value.length}/15 · description ${description.value.length}/45`; };
+  const count = () => {
+    counter.textContent = `title ${headline.value.length}/15 · description ${description.value.length}/45 (at least 20)`;
+    counter.classList.toggle('over', description.value.length < 20);
+  };
   headline.addEventListener('input', count); description.addEventListener('input', count); count();
-  const picker = keywordPicker(async (words, button) => adChange(button, `/api/ads/campaigns/${c.id}/adgroups`, {
-    name: name.value, bid: Number(bid.value), product: product.value, keywords: words.join(','), headline: headline.value, description: description.value,
-  }), 'Make the ad group');
-  return h('details', { class: 'new-group' }, h('summary', {}, 'New ad group'),
-    h('div', { class: 'pe-fields' },
-      h('label', {}, h('span', {}, 'Name'), name), h('label', {}, h('span', {}, 'Bid (KRW)'), bid),
-      h('label', {}, h('span', {}, 'Links to'), product),
+  return {
+    node: h('div', { class: 'ad-row' }, head, h('div', { class: 'pe-fields' },
+      h('label', {}, h('span', {}, 'Ad group name'), name),
+      h('label', { class: 'pe-wide' }, h('span', {}, 'Keywords (commas between)'), keywords,
+        h('small', { class: 'muted' }, 'Short, exact words cost less than broad ones. Check volumes with Look up in an ad group\'s Keywords.')),
       h('label', { class: 'pe-wide' }, h('span', {}, 'Ad title'), headline),
-      h('label', { class: 'pe-wide' }, h('span', {}, 'Ad description'), description, counter),
-      h('div', { class: 'pe-wide' }, h('span', { class: 'kw-label' }, 'Keywords'), picker)),
-    h('p', { class: 'list-hint' }, 'The ad group starts with this campaign\'s status. Naver reviews a new ad before it runs.'));
+      h('label', { class: 'pe-wide' }, h('span', {}, 'Ad description'), description, counter))),
+    value: () => ({ name: name.value, product: s.channel, keywords: keywords.value, headline: headline.value, description: description.value }),
+  };
+}
+
+// New campaign: settings, products, then the ads; made switched off.
+function campaignWizard() {
+  const max = (state.adsReport || {}).max_budget || 10000;
+  const kind = h('select', { 'aria-label': 'Campaign type' }, h('option', { value: 'WEB_SITE' }, 'Power link (search ads)'), h('option', { value: 'SHOPPING' }, 'Shopping search (product ads)'));
+  const name = h('input', { type: 'text', maxlength: 30, placeholder: 'e.g. 12월 겨울용품', 'aria-label': 'Campaign name' });
+  const budget = h('input', { type: 'number', min: 100, max, step: 10, value: 3000, 'aria-label': 'Daily budget' });
+  const bid = h('input', { type: 'number', min: 50, max: 1000, step: 10, value: 100, 'aria-label': 'Bid' });
+  const until = h('input', { type: 'date', value: state.overview.mission.deadline, max: state.overview.mission.deadline, 'aria-label': 'Run until' });
+  const builderBox = h('div', {});
+  const draw = () => builderBox.replaceChildren(productAdsBuilder(kind.value, (products, button) => adChange(button, '/api/ads/campaigns', {
+    type: kind.value, name: name.value, daily_budget: Number(budget.value), bid: Number(bid.value), until: until.value, products,
+  }), 'Make the campaign (switched off)'));
+  kind.addEventListener('change', draw);
+  draw();
+  return h('section', { class: 'panel wizard' },
+    h('h2', {}, 'New campaign'),
+    h('p', { class: 'panel-sub' }, `Made switched off. Switch it on from the list below when you are ready; daily budget up to ${won(max)} KRW, bids up to 1,000 KRW, running no later than the goal date.`),
+    h('div', { class: 'pe-fields' },
+      h('label', {}, h('span', {}, 'Type'), kind), h('label', {}, h('span', {}, 'Name'), name),
+      h('label', {}, h('span', {}, 'Daily budget (KRW)'), budget), h('label', {}, h('span', {}, 'Bid per click (KRW)'), bid),
+      h('label', {}, h('span', {}, 'Run until'), until)),
+    builderBox);
 }
 
 // ---------------------------------------------------------------- Activity

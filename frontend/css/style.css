@@ -646,3 +646,20 @@ a.btn.primary { color: #fff; }
 .new-group { background: #fff; border: 1px dashed var(--rule); border-radius: 12px; padding: var(--s3) var(--s4); }
 .new-group summary { cursor: pointer; font-weight: 600; }
 .new-group .pe-fields { margin-top: var(--s3); }
+
+/* ---------------------------------------------------------------- Naver Ads: new campaign and product picking */
+.wizard { margin-bottom: var(--s5); }
+.wizard .pe-fields { margin: var(--s3) 0; }
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s2); margin: var(--s2) 0 var(--s3); max-height: 460px; overflow: auto; padding: 2px; }
+.pick-card { position: relative; display: flex; flex-direction: column; gap: 4px; padding: var(--s2); border: 1.5px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; font-size: 0.82rem; }
+.pick-card:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 2px rgba(20, 35, 59, 0.15); }
+.pick-card input { position: absolute; top: 10px; left: 10px; width: 18px; height: 18px; accent-color: var(--ink); }
+.pick-card img, .pick-card .no-pic { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; background: var(--fog); }
+.pick-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
+.ad-rows { display: flex; flex-direction: column; gap: var(--s3); margin: var(--s3) 0; }
+.ad-row { border: 1px solid var(--line); border-radius: 12px; padding: var(--s3) var(--s4); background: #fff; }
+.ad-row-head { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
+.ad-row-head img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.ad-row label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+.ad-row label > span { font-weight: 600; }
+small.over { color: var(--fail); }
