@@ -165,7 +165,7 @@ def upsert_candidate(con, row):
 
 
 def has_open_draft(con, candidate_id):
-    row = con.execute("SELECT 1 FROM drafts WHERE candidate_id = ? AND status IN ('pending', 'approved', 'published')",
+    row = con.execute("SELECT 1 FROM drafts WHERE candidate_id = ? AND status IN ('pending', 'approved', 'published', 'removed')",
                       (candidate_id,)).fetchone()
     return row is not None
 

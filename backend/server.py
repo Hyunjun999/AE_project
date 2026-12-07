@@ -25,6 +25,7 @@ import drafts
 import listing
 import llm
 import orders
+import products
 import social
 import sourcing
 import store
@@ -172,6 +173,36 @@ def describe_draft(draft_id, body):
     return {"description": text, "tokens_used": llm.used_this_week(con), "tokens_cap": llm.WEEKLY_CAP}
 
 
+def product_read(origin_no, _body):
+    try:
+        return products.read(db.connect(), origin_no)
+    except (products.ProductError, listing.ListingError) as e:
+        raise ApiError(409, redact(e))
+
+
+def product_update(origin_no, body):
+    """Edit a product in the store (title, price, stock, display, introduction, supplier videos)."""
+    if LISTING_DRY_RUN:
+        raise ApiError(409, "This is a preview desk (LISTING_DRY_RUN=1): store edits are switched off.")
+    changes = {k: body.get(k) for k in ("name", "price", "stock", "display", "intro", "remove_videos") if k in body}
+    try:
+        message, product = products.update(db.connect(), origin_no, changes, body.get("_user") or REVIEWER)
+    except (products.ProductError, listing.ListingError) as e:
+        raise ApiError(409, redact(e))
+    return {"message": message, "product": product}
+
+
+def product_delete(origin_no, body):
+    """Delete a product from the store for good; the body must repeat its store number."""
+    if LISTING_DRY_RUN:
+        raise ApiError(409, "This is a preview desk (LISTING_DRY_RUN=1): deleting is switched off.")
+    try:
+        message = products.delete(db.connect(), origin_no, body.get("confirm", ""), body.get("_user") or REVIEWER)
+    except (products.ProductError, listing.ListingError) as e:
+        raise ApiError(409, redact(e))
+    return {"message": message}
+
+
 def delete_draft(draft_id, body):
     con = db.connect()
     with _registering_lock:   # held so a registration cannot start halfway through the delete
@@ -276,6 +307,8 @@ LIST = re.compile(r"^/api/drafts/(\d+)/list$")
 DELETE = re.compile(r"^/api/drafts/(\d+)/delete$")
 DESCRIBE = re.compile(r"^/api/drafts/(\d+)/describe$")
 CATEGORIES = re.compile(r"^/api/drafts/(\d+)/categories$")
+PRODUCT = re.compile(r"^/api/products/(\d+)$")
+PRODUCT_ACTION = re.compile(r"^/api/products/(\d+)/(update|delete)$")
 SOCIAL = re.compile(r"^/api/drafts/(\d+)/social$")
 
 
@@ -339,6 +372,8 @@ class Handler(BaseHTTPRequestHandler):
             self._api(GET_ROUTES[url.path], parse_qs(url.query), {"_user": user})
         elif CATEGORIES.match(url.path):
             self._api(category_options, int(CATEGORIES.match(url.path).group(1)))
+        elif PRODUCT.match(url.path):
+            self._api(product_read, int(PRODUCT.match(url.path).group(1)), {})
         elif SOCIAL.match(url.path):
             self._api(social_status, int(SOCIAL.match(url.path).group(1)), {})
         elif url.path.startswith("/api/"):
@@ -375,6 +410,9 @@ class Handler(BaseHTTPRequestHandler):
             self._api(social_retry, int(SOCIAL.match(url.path).group(1)), body)
         elif DELETE.match(url.path):
             self._api(delete_draft, int(DELETE.match(url.path).group(1)), body)
+        elif PRODUCT_ACTION.match(url.path):
+            m = PRODUCT_ACTION.match(url.path)
+            self._api(product_update if m.group(2) == "update" else product_delete, int(m.group(1)), body)
         elif DESCRIBE.match(url.path):
             self._api(describe_draft, int(DESCRIBE.match(url.path).group(1)), body)
         elif url.path in POST_ROUTES:

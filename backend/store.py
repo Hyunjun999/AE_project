@@ -46,6 +46,8 @@ def _fetch():
             for ch in item.get("channelProducts", []):
                 products.append({
                     "no": item.get("originProductNo"),
+                    "channel": ch.get("channelProductNo"),   # the number the store centre shows
+                    "image": (ch.get("representativeImage") or {}).get("url"),
                     "name": ch.get("name"),
                     # on sale but with its display off (e.g. just listed by the desk) counts as hidden, not on sale
                     "status": "HIDDEN" if ch.get("statusType") == "SALE" and ch.get("channelProductDisplayStatusType") == "SUSPENSION"

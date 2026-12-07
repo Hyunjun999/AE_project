@@ -113,7 +113,8 @@ function toast(message, isError = false, ms = 3200) {
 }
 
 const ACTIONS = { draft_approved: 'Draft approved', draft_rejected: 'Draft rejected', draft_deleted: 'Draft deleted',
-  draft_listed: 'Listed in the store', draft_described: 'Introduction written by the agent', drafts_generated: 'Drafts created', gate0_reject: 'Stopped at the price floor',
+  draft_listed: 'Listed in the store', draft_described: 'Introduction written by the agent',
+  product_edited: 'Product edited in the store', product_deleted: 'Product deleted from the store', drafts_generated: 'Drafts created', gate0_reject: 'Stopped at the price floor',
   chat: 'Question asked', sourcing_run: 'Products searched' };
 
 function head(title, sub, ...actions) {
@@ -202,21 +203,26 @@ function adsStrip(a) {
     return h('div', { class: 'ads-strip off' }, h('div', { class: 'ads-head' }, h('strong', {}, 'Naver Ads'),
       h('span', {}, a.error ? `Could not read the ad figures: ${a.error}` : 'Spend, impressions and clicks appear here once the ad API keys are added.'), link));
   }
-  const w = a.week, t = a.today;
+  const w = a.week, t = a.today, since = a.period || w;
+  const from = a.since ? longDate(a.since) : 'the start';
   const cell = (label, value, sub) => h('div', { class: 'ads-cell' }, h('span', {}, label), h('strong', {}, value), h('small', {}, sub));
+  const running = a.running ?? a.campaigns;
   return h('div', { class: 'ads-strip' },
     h('div', { class: 'ads-head' }, h('strong', {}, 'Naver Ads · last 7 days'),
-      h('span', {}, `${plural(a.campaigns, 'campaign', 'campaigns')} · updated ${a.fetched_at}`), link),
+      h('span', { class: running ? 'ads-on' : 'ads-off' }, running
+        ? `${running} of ${plural(a.campaigns, 'campaign', 'campaigns')} running`
+        : `All ${plural(a.campaigns, 'campaign is', 'campaigns are')} paused`),
+      h('span', {}, `updated ${a.fetched_at}`), link),
     h('div', { class: 'ads-cells' },
-      cell('Spend', `${won(w.spend)} KRW`, `today ${won(t.spend)} KRW`),
-      cell('Impressions', won(w.impressions), `today ${won(t.impressions)}`),
-      cell('Clicks', won(w.clicks), `today ${won(t.clicks)}`),
+      cell('Spend', `${won(w.spend)} KRW`, `today ${won(t.spend)} · since ${from} ${won(since.spend)}`),
+      cell('Impressions', won(w.impressions), `since ${from} ${won(since.impressions)}`),
+      cell('Clicks', won(w.clicks), `since ${from} ${won(since.clicks)}`),
       cell('Click rate', `${w.ctr}%`, `${won(w.cpc)} KRW a click`),
-      cell('Conversions', won(w.conversions), `today ${won(t.conversions)}`)));
+      cell('Conversions', won(w.conversions), `since ${from} ${won(since.conversions)}`)));
 }
 
 function belt(d) {
-  const total = d.pending + d.approved + d.rejected + d.published;
+  const total = d.pending + d.approved + d.rejected + d.published + (d.removed || 0);   // removed: deleted from the store later
   const stations = [['Drafted by the agent', total], ['Waiting for a person', d.pending], ['Approved', d.approved], ['Listed in the store', d.published]];
   const parcels = Math.min(total, 5);
   return h('div', { class: 'belt' + (total ? '' : ' idle') },
@@ -852,21 +858,133 @@ async function store() {
   }
   const filters = ['SALE', ...Object.keys(s.count_by_status).filter((k) => k !== 'SALE'), 'ALL'];
   if (!filters.includes(state.storeFilter)) state.storeFilter = 'ALL';
-  const rows = s.products.filter((p) => state.storeFilter === 'ALL' || p.status === state.storeFilter);
+  const items = s.products.filter((p) => state.storeFilter === 'ALL' || p.status === state.storeFilter);
+  const grid = h('div', { class: 'shop-grid' }, items.map((p) => productCard(p)));
 
-  paint('store', 
-    head('Store', `Read from Naver at ${when(s.fetched_at)}. This page only reads; it changes nothing in the store.`),
+  paint('store',
+    head('Store', state.snap
+      ? `Read from Naver at ${when(s.fetched_at)}.`
+      : `Read from Naver at ${when(s.fetched_at)}. Change a product's status from its menu, or open Edit for the title, price, stock and page introduction. Every change goes straight to Naver and is logged with your name.`),
     h('div', { class: 'chips' }, filters.map((f) => h('button', {
       class: 'chip', 'aria-pressed': String(state.storeFilter === f),
       onclick: () => { state.storeFilter = f; store(); },
     }, f === 'ALL' ? `All (${s.products.length})` : `${statusName(f)} (${s.count_by_status[f] || 0})`))),
-    rows.length
-      ? h('div', { class: 'table-wrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, h('th', {}, 'Product'), h('th', {}, 'Status'), h('th', { class: 'r' }, 'Price'), h('th', { class: 'r' }, 'Stock'), h('th', { class: 'r' }, 'Product no.'))),
-          h('tbody', {}, rows.map((p) => h('tr', {},
-            h('td', {}, p.name), h('td', {}, h('span', { class: `pill ${p.status}` }, statusName(p.status))),
-            h('td', { class: 'r' }, won(p.price)), h('td', { class: 'r' }, won(p.stock)), h('td', { class: 'r' }, p.no))))))
+    items.length ? grid
       : h('div', { class: 'empty' }, h('h3', {}, 'No products with this status'), h('p', {}, 'Choose another filter above.')));
+}
+
+// One product as a card: picture, title, price and stock, and (on the live desk) a status menu and Edit.
+function productCard(p) {
+  const card = h('article', { class: 'shop-card' });
+  const pic = p.image ? h('img', { src: p.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('div', { class: 'no-pic' });
+  const info = h('div', { class: 'shop-info' },
+    h('p', { class: 'shop-name', title: p.name }, p.name),
+    h('p', { class: 'shop-price' }, `${won(p.price)} KRW`),
+    h('p', { class: 'shop-meta' }, `Stock ${won(p.stock)} · store no. ${p.channel || p.no}`));
+  if (state.snap) {
+    card.append(h('div', { class: 'shop-pic' }, pic, h('span', { class: `pill ${p.status}` }, statusName(p.status))), info);
+    return card;
+  }
+
+  // Status menu: on sale and hidden switch the display; anything else stays as Naver has it. Delete asks first.
+  const sellable = p.status === 'SALE' || p.status === 'HIDDEN';
+  const select = h('select', { class: `status-select s-${p.status}`, 'aria-label': `Status of ${p.name}` },
+    sellable ? [h('option', { value: 'SALE', selected: p.status === 'SALE' }, 'On sale'), h('option', { value: 'HIDDEN', selected: p.status === 'HIDDEN' }, 'Hidden')]
+      : h('option', { value: p.status, selected: true }, statusName(p.status)),
+    h('option', { value: 'DELETE' }, 'Delete…'));
+  const confirmBox = h('div', { class: 'shop-delete', hidden: true });
+  select.addEventListener('change', async () => {
+    if (select.value === 'DELETE') { confirmBox.hidden = false; confirmBox.querySelector('input').focus(); return; }
+    confirmBox.hidden = true;
+    if (select.value === p.status || !sellable) return;
+    select.disabled = true;
+    try {
+      const r = await api(`/api/products/${p.no}/update`, { body: { display: select.value === 'SALE' ? 'ON' : 'SUSPENSION' } });
+      toast(r.message);
+      await store();
+    } catch (err) { toast(err.message, true, 9000); select.value = p.status; select.disabled = false; }
+  });
+
+  // Deleting cannot be undone, so the store number has to be typed first.
+  const typed = h('input', { type: 'text', inputmode: 'numeric', placeholder: `type ${p.channel || 'the store number'}`, 'aria-label': 'Store number to confirm' });
+  const del = h('button', { class: 'btn danger small', type: 'button', disabled: true }, 'Delete for good');
+  const keep = h('button', { class: 'btn small', type: 'button' }, 'Keep it');
+  typed.addEventListener('input', () => { del.disabled = !p.channel || typed.value.trim() !== String(p.channel); });
+  keep.addEventListener('click', () => { confirmBox.hidden = true; typed.value = ''; del.disabled = true; select.value = p.status; });
+  del.addEventListener('click', async () => {
+    del.disabled = true;
+    try {
+      const r = await api(`/api/products/${p.no}/delete`, { body: { confirm: typed.value.trim() } });
+      toast(r.message, false, 5000);
+      await store();
+    } catch (err) { toast(err.message, true, 9000); del.disabled = false; }
+  });
+  confirmBox.append(h('p', {}, 'This removes the product from Naver and cannot be undone. Type its store number to confirm.'),
+    typed, h('div', { class: 'shop-actions' }, del, keep));
+
+  const edit = h('button', { class: 'btn small', type: 'button' }, 'Edit');
+  let panel = null;
+  edit.addEventListener('click', () => {
+    if (panel) { panel.remove(); panel = null; edit.textContent = 'Edit'; return; }
+    panel = productEditor(p, () => { panel = null; edit.textContent = 'Edit'; });
+    card.after(panel);
+    edit.textContent = 'Close';
+  });
+
+  card.append(h('div', { class: 'shop-pic' }, pic), info, h('div', { class: 'shop-actions' }, select, edit), confirmBox);
+  return card;
+}
+
+// The edit panel under a card, across the whole grid: title, price, stock, the introduction at the top of the
+// product page, and the supplier's videos. Reads the product from Naver when it opens.
+function productEditor(p, onClose) {
+  const panel = h('section', { class: 'shop-editor' }, h('p', { class: 'muted' }, 'Reading the product from Naver…'));
+  api(`/api/products/${p.no}`).then((prod) => {
+    const name = h('input', { type: 'text', value: prod.name, maxlength: 100, 'aria-label': 'Title' });
+    const count = h('small', {});
+    const price = h('input', { type: 'number', value: prod.price, min: prod.floor || 100, step: 10, 'aria-label': 'Price' });
+    const stock = h('input', { type: 'number', value: prod.stock, min: 0, step: 1, 'aria-label': 'Stock' });
+    const intro = h('textarea', { rows: 3, maxlength: 600, value: prod.intro, placeholder: 'Three short lines shown at the top of the product page. Leave empty for none.' });
+    const videos = prod.videos ? h('input', { type: 'checkbox' }) : null;
+    const save = h('button', { class: 'btn primary', type: 'button' }, 'Save changes');
+    const cancel = h('button', { class: 'btn', type: 'button' }, 'Close');
+    const note = h('span', { class: 'note' });
+    const sync = () => { count.textContent = `${name.value.trim().length} characters (Naver allows 100; under 50 reads best in search)`; };
+    name.addEventListener('input', sync);
+    sync();
+
+    save.addEventListener('click', async () => {
+      const changes = {};
+      if (name.value.trim() && name.value.trim() !== prod.name) changes.name = name.value.trim();
+      if (price.value.trim() !== '' && Number(price.value) !== prod.price) changes.price = Number(price.value);   // an empty box changes nothing
+      if (stock.value.trim() !== '' && Number(stock.value) !== prod.stock) changes.stock = Number(stock.value);
+      if (intro.value.trim() !== prod.intro) changes.intro = intro.value;
+      if (videos && videos.checked) changes.remove_videos = true;
+      if (!Object.keys(changes).length) { toast('Nothing to change.'); return; }
+      save.disabled = true;
+      note.textContent = 'Saving to Naver…';
+      try {
+        const r = await api(`/api/products/${p.no}/update`, { body: changes });
+        toast(r.message, false, 5000);
+        await store();
+      } catch (err) { toast(err.message, true, 9000); note.textContent = ''; save.disabled = false; }
+    });
+    cancel.addEventListener('click', () => { panel.remove(); onClose(); });
+
+    panel.replaceChildren(
+      h('div', { class: 'product-editor' },
+        prod.image ? h('img', { class: 'ticket-pic small', src: prod.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
+        h('div', { class: 'pe-fields' },
+          h('label', { class: 'pe-wide' }, h('span', {}, `Title · store no. ${prod.channel_no || '–'}`), name, count),
+          h('label', {}, h('span', {}, 'Price (KRW)'), price,
+            h('small', {}, prod.floor ? `Lowest allowed ${won(prod.floor)} (cost ${won(prod.cost)})` : 'No cost recorded, so no floor is checked')),
+          h('label', {}, h('span', {}, 'Stock'), stock),
+          h('label', { class: 'pe-wide' }, h('span', {}, 'Introduction at the top of the product page'), intro,
+            h('small', {}, (prod.draft_id ? `Listed from draft ${prod.draft_id}. ` : '') + 'Banned claims such as 최고 or 최저가 are refused.')),
+          videos ? h('label', { class: 'pe-wide pe-check' }, videos, ` Remove the supplier's ${plural(prod.videos, 'video', 'videos')} from the product page`) : null,
+          h('div', { class: 'pe-actions pe-wide' }, save, cancel, note))));
+  }).catch((err) => panel.replaceChildren(h('p', { class: 'notice' }, err.message)));
+  return panel;
 }
 
 // ---------------------------------------------------------------- Price check

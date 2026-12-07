@@ -548,3 +548,44 @@ a.btn.primary { color: #fff; }
 .ads-cell small { color: #8fa3bd; font-size: 0.8rem; }
 .ads-strip.off .ads-head span { color: #c9d4e3; }
 @media (max-width: 900px) { .ads-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---------------------------------------------------------------- Store: edit a product */
+.editor-row td { background: #f7f9fc; padding: var(--s4) var(--s5); }
+.product-editor { display: flex; gap: var(--s4); align-items: flex-start; }
+.pe-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3) var(--s4); }
+.pe-fields label, .pe-display { display: flex; flex-direction: column; gap: 4px; font-size: 0.92rem; }
+.pe-fields label > span, .pe-display > span { font-weight: 600; }
+.pe-fields small { color: var(--slate); font-size: 0.8rem; }
+.pe-wide { grid-column: 1 / -1; }
+.pe-display label { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }
+.pe-check { flex-direction: row !important; align-items: center; gap: 6px; }
+.pe-fields textarea { width: 100%; font: inherit; line-height: 1.6; padding: 9px 12px; border: 1.5px solid var(--rule); border-radius: var(--radius-sm); background: var(--label); resize: vertical; }
+.pe-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.pe-actions .note { color: var(--slate); font-size: 0.9rem; }
+.pe-actions input { max-width: 220px; }
+.pe-danger { border-top: 1px dashed var(--rule); padding-top: var(--s3); }
+.pe-danger summary { cursor: pointer; color: var(--fail); font-weight: 600; }
+.pe-danger p { color: var(--slate); font-size: 0.9rem; margin: var(--s2) 0; }
+@media (max-width: 760px) { .product-editor { flex-direction: column; } .pe-fields { grid-template-columns: 1fr; } }
+.ads-head .ads-on { color: #7ee2b8; font-weight: 600; }
+.ads-head .ads-off { color: #ffd166; font-weight: 600; }
+
+/* ---------------------------------------------------------------- Store as a grid of cards */
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: var(--s4); }
+.shop-card { display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
+.shop-pic { position: relative; aspect-ratio: 1 / 1; background: var(--fog); }
+.shop-pic img, .shop-pic .no-pic { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shop-pic .pill { position: absolute; top: 10px; left: 10px; }
+.shop-info { padding: var(--s3) var(--s3) 0; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.shop-name { margin: 0; font-size: 0.93rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.8em; }
+.shop-price { margin: 0; font-weight: 700; font-size: 1.08rem; }
+.shop-meta { margin: 0; color: var(--slate); font-size: 0.8rem; }
+.shop-actions { display: flex; gap: var(--s2); align-items: center; padding: var(--s3); }
+.shop-actions .status-select { flex: 1; min-width: 0; padding: 6px 8px; font-weight: 600; font-size: 0.88rem; }
+.status-select.s-SALE { color: #075443; background: var(--pass-tint); border-color: #b9e6d5; }
+.status-select.s-HIDDEN { color: #7a5a00; background: var(--tape-tint); border-color: #f0dc9a; }
+.status-select.s-SUSPENSION, .status-select.s-OUTOFSTOCK { color: #8c1733; background: var(--fail-tint); border-color: #f2b8c6; }
+.shop-delete { margin: 0 var(--s3) var(--s3); padding: var(--s3); border-radius: 10px; background: var(--fail-tint); display: flex; flex-direction: column; gap: var(--s2); }
+.shop-delete p { margin: 0; font-size: 0.82rem; color: #8c1733; }
+.shop-delete .shop-actions { padding: 0; }
+.shop-editor { grid-column: 1 / -1; background: #f7f9fc; border: 1px solid var(--line); border-radius: 14px; padding: var(--s4) var(--s5); }

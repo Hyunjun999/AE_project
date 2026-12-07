@@ -67,8 +67,15 @@ def call(method, uri, params=None):
     return r.json()
 
 
+def campaigns():
+    """[{'id', 'name', 'type', 'paused'}]. A campaign counts as paused when Naver says PAUSED or a person switched it off."""
+    return [{"id": c["nccCampaignId"], "name": c.get("name"), "type": c.get("campaignTp"),
+             "paused": c.get("status") == "PAUSED" or bool(c.get("userLock"))}
+            for c in call("GET", "/ncc/campaigns") if c.get("nccCampaignId")]
+
+
 def campaign_ids():
-    return [c["nccCampaignId"] for c in call("GET", "/ncc/campaigns") if c.get("nccCampaignId")]
+    return [c["id"] for c in campaigns()]
 
 
 def totals(ids, since, until):
@@ -102,11 +109,15 @@ def summary(max_age=CACHE_SECONDS):
         if _cache["data"] is not None and time.time() - _cache["at"] < max_age:
             return _cache["data"]
         try:
-            ids = campaign_ids()
+            found = campaigns()
+            ids = [c["id"] for c in found]
             today = dt.datetime.now(KST).date()
+            since = dt.date.fromisoformat((os.getenv("ORDERS_SINCE") or "2026-11-10")[:10])   # same start as the order count
             data = {"configured": True, "url": url, "campaigns": len(ids),
+                    "running": sum(1 for c in found if not c["paused"]),
                     "today": shaped(totals(ids, today, today)),
                     "week": shaped(totals(ids, today - dt.timedelta(days=6), today)),
+                    "since": since.isoformat(), "period": shaped(totals(ids, since, today)),
                     "fetched_at": time.strftime("%H:%M")}
         except (AdsError, KeyError, TypeError, ValueError) as e:
             return {"configured": True, "url": url, "error": str(e) if isinstance(e, AdsError) else f"Unexpected answer ({type(e).__name__})"}
