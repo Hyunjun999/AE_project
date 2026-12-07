@@ -27,6 +27,7 @@ import llm
 import orders
 import products
 import social
+import social_view
 import sourcing
 import store
 from price import FEE_RATE, MIN_MARGIN, contribution, price_floor
@@ -300,8 +301,10 @@ def egress_ip(_query, _body):
 
 
 GET_ROUTES = {"/api/overview": overview, "/api/drafts": list_drafts, "/api/price": price_check,
+              "/api/ads": ads.api_report, "/api/social": social_view.api_overview,
               "/api/activity": activity, "/api/egress-ip": egress_ip, "/api/sourcing": sourcing_runs}
-POST_ROUTES = {"/api/drafts/generate": generate_drafts, "/api/ask": ask, "/api/source": source}
+POST_ROUTES = {"/api/drafts/generate": generate_drafts, "/api/ask": ask, "/api/source": source,
+               "/api/social/pause": social_view.api_pause}
 DECISION = re.compile(r"^/api/drafts/(\d+)/(approve|reject)$")
 LIST = re.compile(r"^/api/drafts/(\d+)/list$")
 DELETE = re.compile(r"^/api/drafts/(\d+)/delete$")

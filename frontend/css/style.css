@@ -589,3 +589,36 @@ a.btn.primary { color: #fff; }
 .shop-delete p { margin: 0; font-size: 0.82rem; color: #8c1733; }
 .shop-delete .shop-actions { padding: 0; }
 .shop-editor { grid-column: 1 / -1; background: #f7f9fc; border: 1px solid var(--line); border-radius: 14px; padding: var(--s4) var(--s5); }
+
+/* ---------------------------------------------------------------- YouTube & Instagram */
+.setup-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--s2) var(--s4); }
+.setup-list li { display: flex; gap: var(--s2); align-items: flex-start; padding: var(--s2) var(--s3); border-radius: 10px; background: var(--fog); }
+.setup-list li.ok { background: var(--pass-tint); }
+.setup-list .mark { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 0.85rem; background: #fff; color: var(--slate); }
+.setup-list li.ok .mark { color: var(--pass); }
+.setup-list li.missing .mark { color: #7a5a00; background: var(--tape-tint); }
+.setup-list strong { display: block; font-size: 0.93rem; }
+.setup-list span { display: block; color: var(--slate); font-size: 0.86rem; }
+.setup-list code { display: inline-block; margin-top: 4px; font-size: 0.8rem; background: #fff; padding: 1px 6px; border-radius: 6px; }
+.post-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.post-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.post-name { font-weight: 600; font-size: 0.93rem; }
+.pill.idle { background: var(--fog); color: var(--slate); }
+.pill.off { background: transparent; color: var(--slate); border: 1px dashed var(--rule); }
+.pill.done { background: var(--pass-tint); color: #075443; }
+.pill.busy { background: var(--tape-tint); color: #7a5a00; }
+.pill.bad { background: var(--fail-tint); color: #8c1733; }
+.post-error { color: #8c1733; font-size: 0.85rem; margin: 0; overflow-wrap: anywhere; }
+.short-frame { width: 160px; max-width: 100%; aspect-ratio: 9 / 16; border-radius: 10px; overflow: hidden; background: #000; }
+.short-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+.caption { margin-top: var(--s3); font-size: 0.9rem; }
+.caption summary { cursor: pointer; font-weight: 600; }
+.caption p { white-space: pre-line; margin: var(--s2) 0 0; color: var(--ink-2); }
+.small { font-size: 0.82rem; }
+@media (max-width: 560px) { .post-grid { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- Naver Ads page */
+.ads-state { margin: 0 0 var(--s4); padding: var(--s3) var(--s4); border-radius: 10px; font-weight: 600; }
+.ads-state.on { background: var(--pass-tint); color: #075443; }
+.ads-state.off { background: var(--tape-tint); color: #7a5a00; }
+.box-note { margin: var(--s4) 0; padding: var(--s3) var(--s4); border-radius: 10px; background: var(--fog); color: var(--ink-2); font-size: 0.93rem; }

@@ -78,19 +78,30 @@ def campaign_ids():
     return [c["id"] for c in campaigns()]
 
 
-def totals(ids, since, until):
-    """Sum the fields over all campaigns for since..until (dates, inclusive)."""
+def by_campaign(ids, since, until):
+    """{campaign id: {field: value}} for since..until (dates, inclusive)."""
     if not ids:
-        return {k: 0 for k in FIELDS}
+        return {}
     rows = call("GET", "/stats", params={"ids": ",".join(ids), "fields": json.dumps(FIELDS),
                                          "timeRange": json.dumps({"since": since.isoformat(), "until": until.isoformat()})})
-    sums = {k: 0 for k in FIELDS}
+    out = {}
     for row in (rows.get("data") if isinstance(rows, dict) else rows) or []:
+        values = {}
         for k in FIELDS:
             try:
-                sums[k] += float(row.get(k) or 0)
+                values[k] = float(row.get(k) or 0)
             except (TypeError, ValueError):
-                pass
+                values[k] = 0.0
+        out[row.get("id")] = values
+    return out
+
+
+def totals(ids, since, until):
+    """Sum the fields over all campaigns for since..until (dates, inclusive)."""
+    sums = {k: 0.0 for k in FIELDS}
+    for values in by_campaign(ids, since, until).values():
+        for k in FIELDS:
+            sums[k] += values[k]
     return {k: round(v) for k, v in sums.items()}
 
 
@@ -123,6 +134,46 @@ def summary(max_age=CACHE_SECONDS):
             return {"configured": True, "url": url, "error": str(e) if isinstance(e, AdsError) else f"Unexpected answer ({type(e).__name__})"}
         _cache.update(at=time.time(), data=data)
         return data
+
+
+RANGES = {"today": (0, "Today"), "week": (6, "Last 7 days"), "month": (29, "Last 30 days"), "quarter": (89, "Last 90 days")}
+_reports = {}
+
+
+def report(key="week", max_age=CACHE_SECONDS):
+    """The Naver Ads page: every campaign with its figures for one period, and the totals. Never raises."""
+    url = os.getenv("NAVER_ADS_URL", "")
+    if key not in RANGES:
+        key = "week"
+    if not configured():
+        return {"configured": False, "url": url}
+    hit = _reports.get(key)
+    if hit and time.time() - hit[0] < max_age:
+        return hit[1]
+    days, label = RANGES[key]
+    try:
+        found = campaigns()
+        until = dt.datetime.now(KST).date()
+        since = until - dt.timedelta(days=days)
+        stats = by_campaign([c["id"] for c in found], since, until)
+        rows, sums = [], {k: 0.0 for k in FIELDS}
+        for c in found:
+            values = stats.get(c["id"], {k: 0.0 for k in FIELDS})
+            for k in FIELDS:
+                sums[k] += values[k]
+            rows.append({**c, **shaped({k: round(v) for k, v in values.items()})})
+        data = {"configured": True, "url": url, "range": key, "label": label, "since": since.isoformat(),
+                "until": until.isoformat(), "campaigns": rows, "running": sum(1 for c in found if not c["paused"]),
+                "total": shaped({k: round(v) for k, v in sums.items()}), "fetched_at": time.strftime("%H:%M")}
+    except (AdsError, KeyError, TypeError, ValueError) as e:
+        return {"configured": True, "url": url, "error": str(e) if isinstance(e, AdsError) else f"Unexpected answer ({type(e).__name__})"}
+    _reports[key] = (time.time(), data)
+    return data
+
+
+def api_report(query, _body):
+    """GET /api/ads?range=today|week|month|quarter"""
+    return report((query.get("range") or ["week"])[0])
 
 
 if __name__ == "__main__":
