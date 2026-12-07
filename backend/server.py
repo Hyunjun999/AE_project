@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import ads
+import ads_manage
 import agent
 import db
 import drafts
@@ -172,6 +173,16 @@ def describe_draft(draft_id, body):
     if not ok:
         raise ApiError(409, text)
     return {"description": text, "tokens_used": llm.used_this_week(con), "tokens_cap": llm.WEEKLY_CAP}
+
+
+def ads_route(method, path, query, body):
+    """Everything under /api/ads/ (campaigns, ad groups, keywords): see ads_manage.dispatch."""
+    try:
+        return ads_manage.dispatch(method, path, query, body, dry_run=LISTING_DRY_RUN)
+    except LookupError:
+        raise ApiError(404, "Unknown API path")
+    except (ads_manage.AdsChangeError, ads.AdsError) as e:
+        raise ApiError(409, redact(e))
 
 
 def product_read(origin_no, _body):
@@ -377,6 +388,8 @@ class Handler(BaseHTTPRequestHandler):
             self._api(category_options, int(CATEGORIES.match(url.path).group(1)))
         elif PRODUCT.match(url.path):
             self._api(product_read, int(PRODUCT.match(url.path).group(1)), {})
+        elif url.path.startswith("/api/ads/"):
+            self._api(ads_route, "GET", url.path, parse_qs(url.query), {"_user": user})
         elif SOCIAL.match(url.path):
             self._api(social_status, int(SOCIAL.match(url.path).group(1)), {})
         elif url.path.startswith("/api/"):
@@ -413,6 +426,8 @@ class Handler(BaseHTTPRequestHandler):
             self._api(social_retry, int(SOCIAL.match(url.path).group(1)), body)
         elif DELETE.match(url.path):
             self._api(delete_draft, int(DELETE.match(url.path).group(1)), body)
+        elif url.path.startswith("/api/ads/"):
+            self._api(ads_route, "POST", url.path, {}, body)
         elif PRODUCT_ACTION.match(url.path):
             m = PRODUCT_ACTION.match(url.path)
             self._api(product_update if m.group(2) == "update" else product_delete, int(m.group(1)), body)

@@ -1,0 +1,441 @@
+"""Change the Naver search ads from the desk: campaigns, ad groups, keywords and shopping product ads.
+
+Every change is made by a signed-in person on the Naver Ads page and logged with their name. Each update
+reads the object first and sends it back with only the edited field (`?fields=...`), as Naver's API expects.
+Money guards: a campaign can only run with a daily budget at or below NAVER_AD_MAX_DAILY_BUDGET (default
+10,000 KRW), and no bid may exceed NAVER_AD_MAX_BID (default 1,000 KRW).
+"""
+import datetime as dt
+import os
+import re
+
+import ads
+import db
+
+MAX_DAILY_BUDGET = int(os.getenv("NAVER_AD_MAX_DAILY_BUDGET", "10000"))
+MAX_BID = int(os.getenv("NAVER_AD_MAX_BID", "1000"))
+MIN_BID = {"WEB_SITE": 70, "SHOPPING": 50}   # Naver's lowest bids (KRW)
+STORE_URL = os.getenv("STORE_URL", "").rstrip("/")
+
+
+class AdsChangeError(Exception):
+    pass
+
+
+def _forget():
+    """Figures on the page are cached; drop them after a change."""
+    ads._reports.clear()
+    ads._cache["data"] = None
+
+
+def _log(action, detail, by):
+    db.log_action(db.connect(), action, f"{detail} by={by}")
+
+
+def _whole(value, what, low, high):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise AdsChangeError(f"The {what} must be a whole number of KRW.")
+    if n % 10:
+        raise AdsChangeError(f"The {what} must end in 0.")
+    if not low <= n <= high:
+        raise AdsChangeError(f"The {what} must be between {low:,} and {high:,} KRW.")
+    return n
+
+
+def _kst_midnight_utc(day):
+    """Naver keeps campaign periods as UTC instants; a Korean day starts at 15:00 UTC the day before."""
+    start = dt.datetime.combine(day, dt.time()) - dt.timedelta(hours=9)
+    return start.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+# ---------------------------------------------------------------- money guards
+def _weight(group):
+    """Naver multiplies a bid by the network weight (10-500%); the highest one is what a click can cost."""
+    return max(group.get("pcNetworkBidWeight") or 100, group.get("mobileNetworkBidWeight") or 100)
+
+
+def _group_problems(group, include_children=True):
+    """What in one ad group could cost more than MAX_BID a click."""
+    problems, weight, name = [], _weight(group), group.get("name")
+    if (group.get("bidAmt") or 0) * weight / 100 > MAX_BID:
+        problems.append(f"ad group {name} bids {group.get('bidAmt'):,} KRW x {weight}%")
+    if group.get("useCntsNetworkBidAmt") and (group.get("contentsNetworkBidAmt") or 0) > MAX_BID:
+        problems.append(f"ad group {name} bids {group.get('contentsNetworkBidAmt'):,} KRW on the content network")
+    if not include_children:
+        return problems
+    if group.get("adgroupType") == "WEB_SITE":
+        for k in ads.call("GET", "/ncc/keywords", params={"nccAdgroupId": group["nccAdgroupId"]}):
+            if not k.get("userLock") and not k.get("useGroupBidAmt") and (k.get("bidAmt") or 0) * weight / 100 > MAX_BID:
+                problems.append(f"keyword {k.get('keyword')} bids {k.get('bidAmt'):,} KRW")
+    else:
+        for a in ads.call("GET", "/ncc/ads", params={"nccAdgroupId": group["nccAdgroupId"]}):
+            attr = a.get("adAttr") or {}
+            if not a.get("userLock") and attr.get("useGroupBidAmt") is False and (attr.get("bidAmt") or 0) * weight / 100 > MAX_BID:
+                problems.append(f"a product ad in {name} bids {attr.get('bidAmt'):,} KRW")
+    return problems
+
+
+def _budget_problem(camp):
+    if not camp.get("useDailyBudget") or (camp.get("dailyBudget") or 0) > MAX_DAILY_BUDGET:
+        return f"campaign {camp.get('name')} needs a daily budget of at most {MAX_DAILY_BUDGET:,} KRW"
+    return None
+
+
+def _refuse(problems):
+    if problems:
+        raise AdsChangeError(f"Not changed, to stay within the caps ({MAX_DAILY_BUDGET:,} KRW a day, {MAX_BID:,} KRW a click): "
+                             + "; ".join(problems[:6]) + (" …" if len(problems) > 6 else "") + ". Fix these first.")
+
+
+def guard_campaign(camp):
+    """Everything a campaign can spend must be inside the caps before it runs: its budget and every live bid."""
+    problems = [p for p in [_budget_problem(camp)] if p]
+    for g in ads.call("GET", "/ncc/adgroups", params={"nccCampaignId": camp["nccCampaignId"]}):
+        if not g.get("userLock"):   # a switched-off group spends nothing; switching it on is checked then
+            problems += _group_problems(g)
+    _refuse(problems)
+
+
+def guard_parent(group):
+    """Switching on or adding to an ad group: its campaign's budget must be capped."""
+    camp = ads.call("GET", f"/ncc/campaigns/{group['nccCampaignId']}")
+    _refuse([p for p in [_budget_problem(camp)] if p])
+    return camp
+
+
+# ---------------------------------------------------------------- reading
+def adgroups(campaign_id):
+    groups = ads.call("GET", "/ncc/adgroups", params={"nccCampaignId": campaign_id})
+    out = []
+    for g in groups:
+        found = ads.call("GET", "/ncc/ads", params={"nccAdgroupId": g["nccAdgroupId"]})
+        out.append({"id": g["nccAdgroupId"], "name": g.get("name"), "type": g.get("adgroupType"), "bid": g.get("bidAmt"),
+                    "user_off": bool(g.get("userLock")), "status": g.get("status"), "reason": g.get("statusReason"),
+                    "ads": [describe_ad(a) for a in found]})
+    return out
+
+
+def describe_ad(a):
+    kind, ad, data = a.get("type"), a.get("ad") or {}, a.get("referenceData") or {}
+    if kind == "SHOPPING_PRODUCT_AD":
+        text, image = data.get("productName") or data.get("productTitle"), data.get("imageUrl")
+    elif kind == "RSA_AD":
+        heads = [x["assetData"].get("text") for x in a.get("assets") or [] if x.get("linkType") == "HEADLINE"]
+        text, image = " / ".join(h for h in heads if h)[:80], None
+    else:
+        text, image = " — ".join(x for x in (ad.get("headline"), ad.get("description")) if x), None
+    return {"id": a.get("nccAdId"), "type": kind, "text": text, "image": image, "user_off": bool(a.get("userLock")),
+            "status": a.get("status"), "review": a.get("inspectStatus"), "product": data.get("mallProductId")}
+
+
+def keywords(adgroup_id):
+    rows = ads.call("GET", "/ncc/keywords", params={"nccAdgroupId": adgroup_id})
+    return [{"id": k["nccKeywordId"], "keyword": k.get("keyword"), "bid": k.get("bidAmt"),
+             "group_bid": bool(k.get("useGroupBidAmt")), "user_off": bool(k.get("userLock")),
+             "status": k.get("status"), "reason": k.get("statusReason"), "review": k.get("inspectStatus")} for k in rows]
+
+
+def keyword_tool(hint):
+    """Related keywords with monthly searches and competition, from Naver's keyword tool."""
+    words = [w.strip().replace(" ", "") for w in re.split(r"[,\n]", hint or "") if w.strip()][:5]
+    if not words:
+        raise AdsChangeError("Type a keyword to look up.")
+    answer = ads.call("GET", "/keywordstool", params={"hintKeywords": ",".join(words), "showDetail": 1})
+
+    def count(v):   # Naver writes "< 10" for very small numbers
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return 5
+    rows = [{"keyword": r.get("relKeyword"), "pc": count(r.get("monthlyPcQcCnt")), "mobile": count(r.get("monthlyMobileQcCnt")),
+             "competition": r.get("compIdx"), "ad_depth": r.get("plAvgDepth"),
+             "clicks": round(float(r.get("monthlyAvePcClkCnt") or 0) + float(r.get("monthlyAveMobileClkCnt") or 0), 1)}
+            for r in answer.get("keywordList") or []]
+    asked = set(words)
+    rows.sort(key=lambda r: (r["keyword"] not in asked, -(r["pc"] + r["mobile"])))   # what was typed comes first
+    return rows[:40]
+
+
+# ---------------------------------------------------------------- campaigns
+LAST_DAY = dt.date.fromisoformat(os.getenv("MISSION_DEADLINE", "2026-12-15"))   # ads never run past the goal date
+
+
+def set_campaign(campaign_id, on, by, until=None):
+    camp = ads.call("GET", f"/ncc/campaigns/{campaign_id}")
+    if not on:
+        camp["userLock"] = True
+        ads.call("PUT", f"/ncc/campaigns/{campaign_id}", params={"fields": "userLock"}, body=camp)
+        _forget()
+        _log("ads_campaign_off", f"campaign={camp.get('name')}", by)
+        return f"{camp.get('name')} is off."
+
+    today = dt.datetime.now(ads.KST).date()
+    try:
+        end = dt.date.fromisoformat(until) if until else LAST_DAY
+    except ValueError:
+        raise AdsChangeError("The end date must look like 2026-12-15.")
+    if not today <= end <= LAST_DAY:
+        raise AdsChangeError(f"The end date must be between today and {LAST_DAY.isoformat()}.")
+    guard_campaign(camp)
+    # Lock first: with userLock off, changing the period alone would restart spending even if the last step failed.
+    if not camp.get("userLock"):
+        camp["userLock"] = True
+        ads.call("PUT", f"/ncc/campaigns/{campaign_id}", params={"fields": "userLock"}, body=camp)
+    camp.update(usePeriod=True, periodStartDt=_kst_midnight_utc(today), periodEndDt=_kst_midnight_utc(end + dt.timedelta(days=1)))
+    ads.call("PUT", f"/ncc/campaigns/{campaign_id}", params={"fields": "period"}, body=camp)
+    camp["userLock"] = False
+    ads.call("PUT", f"/ncc/campaigns/{campaign_id}", params={"fields": "userLock"}, body=camp)
+    _forget()
+    _log("ads_campaign_on", f"campaign={camp.get('name')} until={end.isoformat()} budget={camp.get('dailyBudget')}", by)
+    return f"{camp.get('name')} is on, running until {end.isoformat()} with up to {camp.get('dailyBudget'):,} KRW a day."
+
+
+def set_budget(campaign_id, amount, by):
+    amount = _whole(amount, "daily budget", 100, MAX_DAILY_BUDGET)
+    camp = ads.call("GET", f"/ncc/campaigns/{campaign_id}")
+    camp.update(useDailyBudget=True, dailyBudget=amount)
+    ads.call("PUT", f"/ncc/campaigns/{campaign_id}", params={"fields": "budget"}, body=camp)
+    _forget()
+    _log("ads_budget", f"campaign={camp.get('name')} daily_budget={amount}", by)
+    return f"{camp.get('name')}: daily budget {amount:,} KRW."
+
+
+# ---------------------------------------------------------------- ad groups
+def set_adgroup(adgroup_id, on, by):
+    group = ads.call("GET", f"/ncc/adgroups/{adgroup_id}")
+    if on:
+        guard_parent(group)
+        _refuse(_group_problems(group))
+    group["userLock"] = not on
+    ads.call("PUT", f"/ncc/adgroups/{adgroup_id}", params={"fields": "userLock"}, body=group)
+    _forget()
+    _log("ads_adgroup_on" if on else "ads_adgroup_off", f"adgroup={group.get('name')}", by)
+    return f"Ad group {group.get('name')} is {'on' if on else 'off'}."
+
+
+def set_adgroup_bid(adgroup_id, bid, by):
+    group = ads.call("GET", f"/ncc/adgroups/{adgroup_id}")
+    bid = _whole(bid, "bid", MIN_BID.get(group.get("adgroupType"), 70), MAX_BID)
+    if bid * _weight(group) / 100 > MAX_BID:
+        raise AdsChangeError(f"With this group's {_weight(group)}% network weight, {bid:,} KRW would cost up to "
+                             f"{bid * _weight(group) // 100:,} KRW a click, above the {MAX_BID:,} KRW cap.")
+    group["bidAmt"] = bid
+    ads.call("PUT", f"/ncc/adgroups/{adgroup_id}", params={"fields": "bidAmt"}, body=group)
+    _forget()
+    _log("ads_bid", f"adgroup={group.get('name')} bid={bid}", by)
+    return f"Ad group {group.get('name')}: bid {bid:,} KRW."
+
+
+def channels():
+    found = ads.call("GET", "/ncc/channels")
+    site = next((c["nccBusinessChannelId"] for c in found if c.get("channelTp") == "SITE"), None)
+    mall = next((c["nccBusinessChannelId"] for c in found if c.get("channelTp") == "MALL"), None)
+    return site, mall
+
+
+def product_url(channel_no):
+    if not STORE_URL:
+        raise AdsChangeError("STORE_URL is not set in backend/.env, so the ad cannot link to the product.")
+    if not str(channel_no or "").isdigit():
+        raise AdsChangeError("Choose the store product the ad links to.")
+    return f"{STORE_URL}/products/{int(channel_no)}"
+
+
+def create_adgroup(campaign_id, form, by):
+    """A new power link ad group: name and bid, keywords, and one text ad linking to a store product."""
+    camp = ads.call("GET", f"/ncc/campaigns/{campaign_id}")
+    if camp.get("campaignTp") != "WEB_SITE":
+        raise AdsChangeError("New ad groups can be made here only in power link campaigns.")
+    _refuse([p for p in [_budget_problem(camp)] if p])
+    name = " ".join(str(form.get("name") or "").split())
+    if not 1 <= len(name) <= 30:
+        raise AdsChangeError("The ad group name must be 1-30 characters.")
+    bid = _whole(form.get("bid"), "bid", MIN_BID["WEB_SITE"], MAX_BID)
+    words = [w.strip().replace(" ", "") for w in re.split(r"[,\n]", form.get("keywords") or "") if w.strip()][:30]
+    headline = " ".join(str(form.get("headline") or "").split())
+    description = " ".join(str(form.get("description") or "").split())
+    if not words:
+        raise AdsChangeError("Add at least one keyword.")
+    if not 1 <= len(headline) <= 15:
+        raise AdsChangeError("The ad title must be 1-15 characters.")
+    if not 20 <= len(description) <= 45:
+        raise AdsChangeError("The ad description must be 20-45 characters.")
+    url = product_url(form.get("product"))
+    site, _ = channels()
+    if not site:
+        raise AdsChangeError("The ad account has no website channel for the store.")
+
+    # A new group cannot show anything until it has keywords and an ad; if either fails, the group is removed.
+    group = ads.call("POST", "/ncc/adgroups", body={"nccCampaignId": campaign_id, "name": name, "adgroupType": "WEB_SITE",
+                                                     "pcChannelId": site, "mobileChannelId": site, "bidAmt": bid,
+                                                     "useDailyBudget": False})
+    gid = group["nccAdgroupId"]
+    try:
+        ads.call("POST", "/ncc/keywords", params={"nccAdgroupId": gid},
+                 body=[{"nccAdgroupId": gid, "keyword": w, "useGroupBidAmt": True} for w in words])
+        ads.call("POST", "/ncc/ads", body={"nccAdgroupId": gid, "type": "TEXT_45", "ad": {
+            "headline": headline, "description": description, "pc": {"final": url}, "mobile": {"final": url}}})
+    except Exception as e:
+        try:
+            ads.call("DELETE", f"/ncc/adgroups/{gid}")
+            undone = "and the half-made group was removed"
+        except Exception:
+            undone = f"and the half-made group {name} could not be removed: delete it in Naver Ads"
+        _forget()
+        _log("ads_adgroup_new_failed", f"campaign={camp.get('name')} adgroup={name} {undone}", by)
+        raise AdsChangeError(f"The ad group was not made ({e}), {undone}.")
+    _forget()
+    _log("ads_adgroup_new", f"campaign={camp.get('name')} adgroup={name} bid={bid} keywords={len(words)}", by)
+    return f"Ad group {name} made with {len(words)} keywords and one ad. Naver reviews new ads before they run."
+
+
+# ---------------------------------------------------------------- keywords
+def add_keywords(adgroup_id, words, by):
+    words = [w.strip().replace(" ", "") for w in (words if isinstance(words, list) else re.split(r"[,\n]", words or "")) if str(w).strip()][:50]
+    if not words:
+        raise AdsChangeError("Choose at least one keyword.")
+    group = ads.call("GET", f"/ncc/adgroups/{adgroup_id}")
+    if group.get("adgroupType") != "WEB_SITE":
+        raise AdsChangeError("Keywords belong to power link ad groups only.")
+    guard_parent(group)
+    _refuse(_group_problems(group, include_children=False))
+    existing = {k["keyword"] for k in keywords(adgroup_id)}
+    new = [w for w in dict.fromkeys(words) if w not in existing]
+    if not new:
+        return "Those keywords are already in this ad group."
+    ads.call("POST", "/ncc/keywords", params={"nccAdgroupId": adgroup_id},
+             body=[{"nccAdgroupId": adgroup_id, "keyword": w, "useGroupBidAmt": True} for w in new])
+    _forget()
+    _log("ads_keywords_added", f"adgroup={group.get('name')} keywords={','.join(new)[:120]}", by)
+    return f"Added {len(new)} keyword{'s' if len(new) > 1 else ''} to {group.get('name')}."
+
+
+def set_keyword(keyword_id, action, value, by):
+    k = ads.call("GET", f"/ncc/keywords/{keyword_id}")
+    if action == "delete":
+        ads.call("DELETE", f"/ncc/keywords/{keyword_id}")
+        _forget()
+        _log("ads_keyword_deleted", f"keyword={k.get('keyword')}", by)
+        return f"Removed {k.get('keyword')}."
+    if action in ("on", "off"):
+        if action == "on":
+            group = ads.call("GET", f"/ncc/adgroups/{k['nccAdgroupId']}")
+            guard_parent(group)
+            own = (k.get("bidAmt") or 0) if not k.get("useGroupBidAmt") else (group.get("bidAmt") or 0)
+            if own * _weight(group) / 100 > MAX_BID:
+                raise AdsChangeError(f"{k.get('keyword')} would bid {own:,} KRW x {_weight(group)}%, above the {MAX_BID:,} KRW cap; lower the bid first.")
+        k["userLock"] = action == "off"
+        ads.call("PUT", f"/ncc/keywords/{keyword_id}", params={"fields": "userLock"}, body=k)
+        _forget()
+        _log(f"ads_keyword_{action}", f"keyword={k.get('keyword')}", by)
+        return f"{k.get('keyword')} is {action}."
+    if action == "bid":
+        if value in (None, "", "group"):
+            k.update(useGroupBidAmt=True)
+            label = "the group's bid"
+        else:
+            k.update(bidAmt=_whole(value, "bid", MIN_BID["WEB_SITE"], MAX_BID), useGroupBidAmt=False)
+            group = ads.call("GET", f"/ncc/adgroups/{k['nccAdgroupId']}")
+            if k["bidAmt"] * _weight(group) / 100 > MAX_BID:
+                raise AdsChangeError(f"With the group's {_weight(group)}% network weight that bid is above the {MAX_BID:,} KRW cap.")
+            label = f"{k['bidAmt']:,} KRW"
+        ads.call("PUT", f"/ncc/keywords/{keyword_id}", params={"fields": "bidAmt"}, body=k)
+        _forget()
+        _log("ads_keyword_bid", f"keyword={k.get('keyword')} bid={label}", by)
+        return f"{k.get('keyword')} now bids {label}."
+    raise AdsChangeError(f"Unknown keyword action '{action}'.")
+
+
+# ---------------------------------------------------------------- shopping product ads
+def add_product_ad(adgroup_id, reference_key, by):
+    """Advertise one store product in a shopping ad group. Naver's API cannot look up a product's Naver Shopping
+    number (nvMid) from the store's product number, so a person copies it from Naver Ads or Naver Shopping."""
+    key = str(reference_key or "").strip()
+    if not key.isdigit() or not 8 <= len(key) <= 14:
+        raise AdsChangeError("Type the product's Naver Shopping number (8-14 digits).")
+    group = ads.call("GET", f"/ncc/adgroups/{adgroup_id}")
+    if group.get("adgroupType") != "SHOPPING":
+        raise AdsChangeError("Product ads belong to shopping ad groups only.")
+    guard_parent(group)
+    _refuse(_group_problems(group, include_children=False))
+    existing = ads.call("GET", "/ncc/ads", params={"nccAdgroupId": adgroup_id})
+    if any(str(a.get("referenceKey")) == key for a in existing):
+        return "That product is already advertised in this group."
+    made = ads.call("POST", "/ncc/ads", params={"isList": "true"},   # Naver takes shopping ads only as a list
+                    body=[{"nccAdgroupId": adgroup_id, "type": "SHOPPING_PRODUCT_AD", "referenceKey": key, "ad": {},
+                           "adAttr": {"bidAmt": group.get("bidAmt") or MIN_BID["SHOPPING"], "useGroupBidAmt": True}}])
+    first = made[0] if isinstance(made, list) and made else {}
+    title = (first.get("referenceData") or {}).get("productName") or key
+    _forget()
+    _log("ads_product_ad_added", f"adgroup={group.get('name')} product={key} {title[:40]}", by)
+    return f"Added {title} to {group.get('name')}. Naver reviews it before it shows."
+
+
+# ---------------------------------------------------------------- ads (on/off)
+def set_ad(ad_id, on, by):
+    a = ads.call("GET", f"/ncc/ads/{ad_id}")
+    if on:
+        group = ads.call("GET", f"/ncc/adgroups/{a['nccAdgroupId']}")
+        guard_parent(group)
+        attr = a.get("adAttr") or {}
+        own = attr.get("bidAmt") if attr.get("useGroupBidAmt") is False else group.get("bidAmt")
+        if (own or 0) * _weight(group) / 100 > MAX_BID:
+            raise AdsChangeError(f"This ad would bid {own:,} KRW x {_weight(group)}%, above the {MAX_BID:,} KRW cap; lower the bid first.")
+    a["userLock"] = not on
+    ads.call("PUT", f"/ncc/ads/{ad_id}", params={"fields": "userLock"}, body=a)
+    _forget()
+    _log("ads_ad_on" if on else "ads_ad_off", f"ad={ad_id} type={a.get('type')}", by)
+    return f"Ad {'on' if on else 'off'}."
+
+
+# ---------------------------------------------------------------- one entry point for server.py
+ROUTES_GET = [
+    (re.compile(r"^/api/ads/campaigns/([\w-]+)/adgroups$"), lambda m, q, b: adgroups(m[1])),
+    (re.compile(r"^/api/ads/adgroups/([\w-]+)/keywords$"), lambda m, q, b: keywords(m[1])),
+    (re.compile(r"^/api/ads/keyword-tool$"), lambda m, q, b: keyword_tool((q.get("hint") or [""])[0])),
+]
+
+
+def _campaign_post(m, q, b):
+    action, by = b.get("action"), b["_user"]
+    if action in ("on", "off"):
+        return set_campaign(m[1], action == "on", by, b.get("until") or None)
+    if action == "budget":
+        return set_budget(m[1], b.get("amount"), by)
+    raise AdsChangeError(f"Unknown campaign action '{action}'.")
+
+
+def _adgroup_post(m, q, b):
+    action, by = b.get("action"), b["_user"]
+    if action in ("on", "off"):
+        return set_adgroup(m[1], action == "on", by)
+    if action == "bid":
+        return set_adgroup_bid(m[1], b.get("bid"), by)
+    raise AdsChangeError(f"Unknown ad group action '{action}'.")
+
+
+ROUTES_POST = [
+    (re.compile(r"^/api/ads/campaigns/([\w-]+)$"), _campaign_post),
+    (re.compile(r"^/api/ads/campaigns/([\w-]+)/adgroups$"), lambda m, q, b: create_adgroup(m[1], b, b["_user"])),
+    (re.compile(r"^/api/ads/adgroups/([\w-]+)$"), _adgroup_post),
+    (re.compile(r"^/api/ads/adgroups/([\w-]+)/keywords$"), lambda m, q, b: add_keywords(m[1], b.get("keywords"), b["_user"])),
+    (re.compile(r"^/api/ads/keywords/([\w-]+)$"), lambda m, q, b: set_keyword(m[1], b.get("action"), b.get("bid"), b["_user"])),
+    (re.compile(r"^/api/ads/ads/([\w-]+)$"), lambda m, q, b: set_ad(m[1], b.get("action") == "on", b["_user"])),
+    (re.compile(r"^/api/ads/adgroups/([\w-]+)/products$"), lambda m, q, b: add_product_ad(m[1], b.get("reference_key"), b["_user"])),
+]
+
+
+def dispatch(method, path, query, body, dry_run=False):
+    """Run the matching route. Returns {"result"} or {"message"}; raises AdsChangeError / ads.AdsError / LookupError."""
+    if not ads.configured():
+        raise AdsChangeError("The ad account is not connected (NAVER_AD_* keys in backend/.env).")
+    for pattern, handler in (ROUTES_GET if method == "GET" else ROUTES_POST):
+        m = pattern.match(path)
+        if m:
+            if method == "POST" and dry_run:
+                raise AdsChangeError("This is a preview desk (LISTING_DRY_RUN=1): ad changes are switched off.")
+            out = handler(m, query, body)
+            return {"message": out} if isinstance(out, str) else {"result": out}
+    raise LookupError(path)

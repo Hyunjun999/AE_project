@@ -115,6 +115,12 @@ function toast(message, isError = false, ms = 3200) {
 const ACTIONS = { draft_approved: 'Draft approved', draft_rejected: 'Draft rejected', draft_deleted: 'Draft deleted',
   draft_listed: 'Listed in the store', draft_described: 'Introduction written by the agent',
   product_edited: 'Product edited in the store', product_deleted: 'Product deleted from the store',
+  ads_campaign_on: 'Ad campaign switched on', ads_campaign_off: 'Ad campaign switched off', ads_budget: 'Ad budget changed',
+  ads_adgroup_on: 'Ad group switched on', ads_adgroup_off: 'Ad group switched off', ads_bid: 'Ad group bid changed',
+  ads_adgroup_new: 'Ad group made', ads_adgroup_new_failed: 'Ad group not made', ads_keywords_added: 'Keywords added',
+  ads_keyword_on: 'Keyword switched on', ads_keyword_off: 'Keyword switched off', ads_keyword_bid: 'Keyword bid changed',
+  ads_keyword_deleted: 'Keyword removed', ads_ad_on: 'Ad switched on', ads_ad_off: 'Ad switched off',
+  ads_product_ad_added: 'Shopping product ad added',
   social_requested: 'Social post requested', social_posted: 'Posted to social media', social_failed: 'Social post failed',
   social_error: 'Social post error', social_paused: 'Social posting paused', social_resumed: 'Social posting resumed',
   social_caption_fallback: 'Caption written without the agent', drafts_generated: 'Drafts created', gate0_reject: 'Stopped at the price floor',
@@ -1226,31 +1232,217 @@ async function adsPage() {
   const running = r.running;
   const perSale = t.cpc ? Math.round(t.cpc / 0.02) : 0;   // at a 2% purchase rate
 
+  const body = h('tbody', {});
+  for (const c of r.campaigns) body.append(...adCampaignRows(c));
+
   paint('ads',
-    head('Naver Ads', `${r.label}: ${longDate(r.since)} to ${longDate(r.until)}. Read from Naver at ${r.fetched_at}; figures can lag a few hours.`, link),
+    head('Naver Ads', `${r.label}: ${longDate(r.since)} to ${longDate(r.until)}. Read from Naver at ${r.fetched_at}; figures can lag a few hours. Every change here goes straight to Naver and is logged with your name.`, link),
     h('div', { class: 'chips' }, AD_RANGES.map(([k, label]) => h('button', {
       class: 'chip', 'aria-pressed': String(k === key), onclick: () => { state.adsRange = k; adsPage().catch((e) => toast(e.message, true)); },
     }, label))),
     h('p', { class: running ? 'ads-state on' : 'ads-state off' }, running
       ? `${running} of ${plural(r.campaigns.length, 'campaign', 'campaigns')} running.`
-      : `All ${plural(r.campaigns.length, 'campaign is', 'campaigns are')} paused, so no new ad spend or clicks will come in. Switch campaigns on in Naver Ads.`),
+      : `All ${plural(r.campaigns.length, 'campaign is', 'campaigns are')} paused, so no ad spend or clicks are coming in. Switch a campaign on below.`),
     h('div', { class: 'kpis' },
+      kpi('Ad money left', r.bizmoney == null ? '–' : `${won(r.bizmoney)} KRW`, 'bizmoney, spent as ads run'),
       kpi('Spend', `${won(t.spend)} KRW`, r.label.toLowerCase()),
-      kpi('Impressions', won(t.impressions), `${t.ctr}% clicked`),
-      kpi('Clicks', won(t.clicks), t.clicks ? `${won(t.cpc)} KRW a click` : 'no clicks'),
+      kpi('Clicks', won(t.clicks), t.clicks ? `${won(t.cpc)} KRW a click · ${won(t.impressions)} impressions` : `${won(t.impressions)} impressions`),
       kpi('Conversions', won(t.conversions), 'purchases Naver traced to an ad')),
     perSale ? h('div', { class: 'box-note' },
       h('strong', {}, 'What a sale costs in ads. '),
       `At ${won(t.cpc)} KRW a click and an assumed 2% of clicks buying, one sale costs about ${won(perSale)} KRW in ads. `,
       'Our products earn about 1,500 KRW a sale before ads, so check a price with ', h('a', { href: '#/price' }, 'Price check'), ' before switching ads on.') : null,
-    h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Campaign'), h('th', {}, 'Type'), h('th', {}, 'Status'), h('th', { class: 'r' }, 'Impressions'),
-        h('th', { class: 'r' }, 'Clicks'), h('th', { class: 'r' }, 'Click rate'), h('th', { class: 'r' }, 'Spend (KRW)'), h('th', { class: 'r' }, 'Per click'), h('th', { class: 'r' }, 'Conversions'))),
-      h('tbody', {}, r.campaigns.map((c) => h('tr', {},
-        h('td', {}, c.name), h('td', {}, CAMPAIGN_TYPES[c.type] || c.type),
-        h('td', {}, h('span', { class: `pill ${c.paused ? 'OUTOFSTOCK' : 'SALE'}` }, c.paused ? 'Paused' : 'Running')),
-        h('td', { class: 'r' }, won(c.impressions)), h('td', { class: 'r' }, won(c.clicks)), h('td', { class: 'r' }, `${c.ctr}%`),
-        h('td', { class: 'r' }, won(c.spend)), h('td', { class: 'r' }, c.clicks ? won(c.cpc) : '–'), h('td', { class: 'r' }, won(c.conversions))))))));
+    h('div', { class: 'table-wrap' }, h('table', { class: 'ads-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Campaign'), h('th', {}, 'Status'), h('th', { class: 'r' }, 'Impressions'), h('th', { class: 'r' }, 'Clicks'),
+        h('th', { class: 'r' }, 'Spend (KRW)'), h('th', {}, `Daily budget (max ${won(r.max_budget || 10000)})`), h('th', {}, ''))),
+      body)));
+}
+
+const adStatus = (x) => x.user_off ? ['OUTOFSTOCK', 'Switched off']
+  : x.reason === 'CAMPAIGN_ENDED' ? ['HIDDEN', 'Period ended']
+  : x.status === 'ELIGIBLE' ? ['SALE', 'Running']
+  : ['HIDDEN', (x.reason || x.status || '').replaceAll('_', ' ').toLowerCase()];
+
+// One campaign: its figures, daily budget, on/off switch, and a row that opens its ad groups.
+function adCampaignRows(c) {
+  const [cls, label] = adStatus(c);
+  const budget = h('input', { type: 'number', min: 100, step: 10, value: c.daily_budget ?? '', placeholder: 'none', 'aria-label': `Daily budget of ${c.name}` });
+  const saveBudget = h('button', { class: 'btn small', type: 'button' }, 'Save');
+  // Off is always offered unless a person already switched it off (a budget-limited campaign restarts by itself).
+  // On is offered when it is switched off or its period is over.
+  const canOn = c.user_off || c.reason === 'CAMPAIGN_ENDED';
+  const toggle = h('button', { class: 'btn small primary', type: 'button', hidden: !canOn }, 'Switch on');
+  const stop = h('button', { class: 'btn small danger', type: 'button', hidden: c.user_off }, 'Switch off');
+  const open = h('button', { class: 'btn small', type: 'button' }, 'Ad groups');
+  const detail = h('td', { colspan: 7 });
+  const detailRow = h('tr', { class: 'editor-row', hidden: true }, detail);
+
+  saveBudget.addEventListener('click', () => adChange(saveBudget, `/api/ads/campaigns/${c.id}`, { action: 'budget', amount: Number(budget.value) }));
+  stop.addEventListener('click', () => adChange(stop, `/api/ads/campaigns/${c.id}`, { action: 'off' }));
+  toggle.addEventListener('click', () => {
+    // Switching on spends money: say how much and until when, and ask once more.
+    const until = h('input', { type: 'date', value: state.overview.mission.deadline, max: state.overview.mission.deadline, 'aria-label': 'Run until' });
+    const go = h('button', { class: 'btn primary small', type: 'button' }, 'Yes, switch it on');
+    const no = h('button', { class: 'btn small', type: 'button' }, 'Cancel');
+    detailRow.hidden = false;
+    detail.replaceChildren(h('div', { class: 'ad-confirm' },
+      h('p', {}, `${c.name} will spend up to ${c.daily_budget ? `${won(c.daily_budget)} KRW` : 'its daily budget'} a day from today until the date below. Ads use the bizmoney balance.`),
+      h('div', { class: 'pe-actions' }, h('label', {}, 'Run until ', until), go, no)));
+    go.addEventListener('click', () => adChange(go, `/api/ads/campaigns/${c.id}`, { action: 'on', until: until.value }));
+    no.addEventListener('click', () => { detailRow.hidden = true; });
+  });
+  open.addEventListener('click', () => {
+    if (!detailRow.hidden && detail.dataset.kind === 'groups') { detailRow.hidden = true; return; }
+    detailRow.hidden = false;
+    detail.dataset.kind = 'groups';
+    detail.replaceChildren(adGroupsPanel(c));
+  });
+
+  const row = h('tr', {},
+    h('td', {}, h('strong', {}, c.name), h('br'), h('small', { class: 'muted' }, CAMPAIGN_TYPES[c.type] || c.type)),
+    h('td', {}, h('span', { class: `pill ${cls}` }, label),
+      c.period_end ? h('small', { class: 'muted block' }, `period to ${when(c.period_end).slice(0, 10)}`) : null),
+    h('td', { class: 'r' }, won(c.impressions)), h('td', { class: 'r' }, won(c.clicks)), h('td', { class: 'r' }, won(c.spend)),
+    h('td', {}, h('div', { class: 'inline-edit' }, budget, saveBudget)),
+    h('td', { class: 'r' }, h('div', { class: 'inline-edit' }, toggle, stop, open)));
+  return [row, detailRow];
+}
+
+// Send one change, then redraw the page from Naver.
+async function adChange(button, path, body, after) {
+  button.disabled = true;
+  try {
+    const r = await api(path, { body });
+    toast(r.message || 'Saved.', false, 5000);
+    if (after) await after(); else await adsPage();
+  } catch (err) { toast(err.message, true, 9000); button.disabled = false; }
+}
+
+function adGroupsPanel(c) {
+  const box = h('div', { class: 'ad-groups' }, h('p', { class: 'muted' }, 'Reading the ad groups from Naver…'));
+  api(`/api/ads/campaigns/${c.id}/adgroups`).then((r) => {
+    const groups = r.result;
+    box.replaceChildren(...[
+      ...groups.map((g) => adGroupBlock(g, c, () => box.replaceWith(adGroupsPanel(c)))),
+      groups.length ? null : h('p', { class: 'muted' }, 'This campaign has no ad groups yet.'),
+      c.type === 'WEB_SITE' ? newAdGroupForm(c) : h('p', { class: 'list-hint' }, 'Shopping ad groups show the store products they advertise.'),
+    ].filter(Boolean));
+  }).catch((err) => box.replaceChildren(h('p', { class: 'notice' }, err.message)));
+  return box;
+}
+
+function adGroupBlock(g, c, reload) {
+  const [cls, label] = adStatus(g);
+  const bid = h('input', { type: 'number', min: g.type === 'SHOPPING' ? 50 : 70, step: 10, value: g.bid, 'aria-label': `Bid of ${g.name}` });
+  const saveBid = h('button', { class: 'btn small', type: 'button' }, 'Save bid');
+  const toggle = h('button', { class: `btn small ${g.user_off ? 'primary' : ''}`, type: 'button' }, g.user_off ? 'Switch on' : 'Switch off');
+  const kwButton = g.type === 'WEB_SITE' ? h('button', { class: 'btn small', type: 'button' }, 'Keywords') : null;
+  const kwArea = h('div', {});
+  saveBid.addEventListener('click', () => adChange(saveBid, `/api/ads/adgroups/${g.id}`, { action: 'bid', bid: Number(bid.value) }, reload));
+  toggle.addEventListener('click', () => adChange(toggle, `/api/ads/adgroups/${g.id}`, { action: g.user_off ? 'on' : 'off' }, reload));
+  if (kwButton) kwButton.addEventListener('click', () => { kwArea.replaceChildren(kwArea.childElementCount ? '' : keywordsPanel(g)); });
+  const adItem = (a) => {
+    const flip = h('button', { class: 'btn small', type: 'button' }, a.user_off ? 'On' : 'Off');
+    flip.addEventListener('click', () => adChange(flip, `/api/ads/ads/${a.id}`, { action: a.user_off ? 'on' : 'off' }, reload));
+    return h('li', {},
+      a.image ? h('img', { src: a.image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
+      h('span', {}, a.text || a.type),
+      h('small', { class: 'muted' }, ` ${a.type === 'SHOPPING_PRODUCT_AD' ? 'shopping product' : 'text ad'} · ${(a.review || a.status || '').toLowerCase()}${a.user_off ? ' · off' : ''}`),
+      flip);
+  };
+  // Shopping groups: Naver's API cannot find a product's Naver Shopping number, so a person pastes it in.
+  let productForm = null;
+  if (g.type === 'SHOPPING') {
+    const key = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Naver Shopping product number, e.g. 91339388571', 'aria-label': 'Naver Shopping product number' });
+    const addProduct = h('button', { class: 'btn small primary', type: 'button' }, 'Add product ad');
+    addProduct.addEventListener('click', () => adChange(addProduct, `/api/ads/adgroups/${g.id}/products`, { reference_key: key.value.trim() }, reload));
+    productForm = h('div', { class: 'kw-picker' }, h('div', { class: 'inline-edit' }, key, addProduct),
+      h('small', { class: 'muted' }, 'Find the number in Naver Ads (shopping ad group > add product, search our store) or in the product\'s Naver Shopping link. Our products\' store numbers are on the Store page.'));
+  }
+  return h('section', { class: 'ad-group' },
+    h('div', { class: 'ad-group-head' },
+      h('div', {}, h('strong', {}, g.name), ' ', h('span', { class: `pill ${cls}` }, label)),
+      h('div', { class: 'inline-edit' }, h('label', {}, 'Bid ', bid), saveBid, toggle, kwButton)),
+    h('ul', { class: 'ad-list' }, g.ads.map(adItem)),
+    productForm,
+    kwArea);
+}
+
+function keywordsPanel(g) {
+  const box = h('div', { class: 'kw-panel' }, h('p', { class: 'muted' }, 'Reading keywords…'));
+  const reload = () => box.replaceWith(keywordsPanel(g));
+  api(`/api/ads/adgroups/${g.id}/keywords`).then((r) => {
+    const rows = r.result.map((k) => {
+      const bid = h('input', { type: 'number', min: 70, step: 10, value: k.group_bid ? '' : k.bid, placeholder: `group ${g.bid}`, 'aria-label': `Bid of ${k.keyword}` });
+      const save = h('button', { class: 'btn small', type: 'button' }, 'Save');
+      const toggle = h('button', { class: 'btn small', type: 'button' }, k.user_off ? 'On' : 'Off');
+      const del = h('button', { class: 'btn small danger', type: 'button' }, 'Remove');
+      save.addEventListener('click', () => adChange(save, `/api/ads/keywords/${k.id}`, { action: 'bid', bid: bid.value === '' ? 'group' : Number(bid.value) }, reload));
+      toggle.addEventListener('click', () => adChange(toggle, `/api/ads/keywords/${k.id}`, { action: k.user_off ? 'on' : 'off' }, reload));
+      del.addEventListener('click', () => adChange(del, `/api/ads/keywords/${k.id}`, { action: 'delete' }, reload));
+      return h('tr', {}, h('td', {}, k.keyword, k.user_off ? h('small', { class: 'muted' }, ' (off)') : null),
+        h('td', {}, h('div', { class: 'inline-edit' }, bid, save)), h('td', { class: 'r' }, h('div', { class: 'inline-edit' }, toggle, del)));
+    });
+    const picker = keywordPicker(async (words, button) => adChange(button, `/api/ads/adgroups/${g.id}/keywords`, { keywords: words }, reload));
+    box.replaceChildren(
+      rows.length ? h('table', { class: 'kw-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Keyword'), h('th', {}, 'Bid (empty = group bid)'), h('th', {}, ''))), h('tbody', {}, rows))
+        : h('p', { class: 'muted' }, 'No keywords yet.'),
+      picker);
+  }).catch((err) => box.replaceChildren(h('p', { class: 'notice' }, err.message)));
+  return box;
+}
+
+// Look keywords up in Naver's keyword tool (monthly searches, competition) and tick the ones to add.
+function keywordPicker(onAdd, label = 'Add the ticked keywords') {
+  const hint = h('input', { type: 'text', placeholder: 'e.g. 수면바지', 'aria-label': 'Keyword to look up' });
+  const look = h('button', { class: 'btn small', type: 'button' }, 'Look up');
+  const typed = h('input', { type: 'text', placeholder: 'or type keywords, separated by commas', 'aria-label': 'Keywords to add' });
+  const list = h('div', { class: 'kw-tool' });
+  const add = h('button', { class: 'btn primary small', type: 'button' }, label);
+  const chosen = () => [...list.querySelectorAll('input:checked')].map((x) => x.value).concat(typed.value.split(',').map((x) => x.trim()).filter(Boolean));
+  look.addEventListener('click', async () => {
+    if (!hint.value.trim()) return;
+    look.disabled = true;
+    try {
+      const r = await api(`/api/ads/keyword-tool?hint=${encodeURIComponent(hint.value)}`);
+      list.replaceChildren(h('table', { class: 'kw-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Keyword'), h('th', { class: 'r' }, 'Searches a month (PC / mobile)'), h('th', {}, 'Competition'), h('th', { class: 'r' }, 'Ad clicks a month'))),
+        h('tbody', {}, r.result.map((k) => h('tr', {},
+          h('td', {}, h('input', { type: 'checkbox', value: k.keyword, 'aria-label': k.keyword })), h('td', {}, k.keyword),
+          h('td', { class: 'r' }, `${won(k.pc)} / ${won(k.mobile)}`), h('td', {}, k.competition || ''), h('td', { class: 'r' }, won(k.clicks)))))));
+    } catch (err) { toast(err.message, true, 9000); }
+    look.disabled = false;
+  });
+  add.addEventListener('click', () => {
+    const words = chosen();
+    if (!words.length) { toast('Tick or type at least one keyword.', true); return; }
+    onAdd(words, add);
+  });
+  return h('div', { class: 'kw-picker' }, h('div', { class: 'inline-edit' }, hint, look), list, h('div', { class: 'inline-edit' }, typed, add));
+}
+
+// A new power link ad group: name, bid, the store product the ad links to, keywords, and the ad text.
+function newAdGroupForm(c) {
+  const products = ((state.overview.store || {}).products || []).filter((p) => p.status === 'SALE' && p.channel);
+  const name = h('input', { type: 'text', maxlength: 30, placeholder: 'e.g. 수면바지', 'aria-label': 'Ad group name' });
+  const bid = h('input', { type: 'number', min: 70, step: 10, value: 100, 'aria-label': 'Bid' });
+  const product = h('select', { 'aria-label': 'Product the ad links to' }, products.map((p) => h('option', { value: p.channel }, `${p.name} · ${won(p.price)} KRW`)));
+  const headline = h('input', { type: 'text', maxlength: 15, placeholder: 'up to 15 characters', 'aria-label': 'Ad title' });
+  const description = h('input', { type: 'text', maxlength: 45, placeholder: '20-45 characters', 'aria-label': 'Ad description' });
+  const counter = h('small', { class: 'muted' });
+  const count = () => { counter.textContent = `title ${headline.value.length}/15 · description ${description.value.length}/45`; };
+  headline.addEventListener('input', count); description.addEventListener('input', count); count();
+  const picker = keywordPicker(async (words, button) => adChange(button, `/api/ads/campaigns/${c.id}/adgroups`, {
+    name: name.value, bid: Number(bid.value), product: product.value, keywords: words.join(','), headline: headline.value, description: description.value,
+  }), 'Make the ad group');
+  return h('details', { class: 'new-group' }, h('summary', {}, 'New ad group'),
+    h('div', { class: 'pe-fields' },
+      h('label', {}, h('span', {}, 'Name'), name), h('label', {}, h('span', {}, 'Bid (KRW)'), bid),
+      h('label', {}, h('span', {}, 'Links to'), product),
+      h('label', { class: 'pe-wide' }, h('span', {}, 'Ad title'), headline),
+      h('label', { class: 'pe-wide' }, h('span', {}, 'Ad description'), description, counter),
+      h('div', { class: 'pe-wide' }, h('span', { class: 'kw-label' }, 'Keywords'), picker)),
+    h('p', { class: 'list-hint' }, 'The ad group starts with this campaign\'s status. Naver reviews a new ad before it runs.'));
 }
 
 // ---------------------------------------------------------------- Activity

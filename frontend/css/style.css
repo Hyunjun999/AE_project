@@ -622,3 +622,27 @@ a.btn.primary { color: #fff; }
 .ads-state.on { background: var(--pass-tint); color: #075443; }
 .ads-state.off { background: var(--tape-tint); color: #7a5a00; }
 .box-note { margin: var(--s4) 0; padding: var(--s3) var(--s4); border-radius: 10px; background: var(--fog); color: var(--ink-2); font-size: 0.93rem; }
+
+/* ---------------------------------------------------------------- Naver Ads: managing campaigns */
+.ads-table td { vertical-align: middle; }
+.inline-edit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inline-edit input[type="number"] { width: 110px; padding: 6px 8px; }
+.inline-edit input[type="text"] { min-width: 200px; flex: 1; padding: 6px 8px; }
+.block { display: block; margin-top: 4px; }
+.ad-confirm { background: var(--tape-tint); border-radius: 10px; padding: var(--s3) var(--s4); }
+.ad-confirm p { margin: 0 0 var(--s2); }
+.ad-groups { display: flex; flex-direction: column; gap: var(--s3); }
+.ad-group { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: var(--s3) var(--s4); }
+.ad-group-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s2); }
+.ad-list { list-style: none; margin: var(--s2) 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ad-list li { display: flex; align-items: center; gap: var(--s2); font-size: 0.9rem; }
+.ad-list img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
+.kw-panel { margin-top: var(--s3); border-top: 1px solid var(--line); padding-top: var(--s3); }
+.kw-table { width: 100%; font-size: 0.9rem; }
+.kw-table td, .kw-table th { padding: 6px 8px; }
+.kw-picker { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s3); }
+.kw-tool { max-height: 320px; overflow: auto; }
+.kw-label { font-weight: 600; font-size: 0.92rem; display: block; margin-bottom: 4px; }
+.new-group { background: #fff; border: 1px dashed var(--rule); border-radius: 12px; padding: var(--s3) var(--s4); }
+.new-group summary { cursor: pointer; font-weight: 600; }
+.new-group .pe-fields { margin-top: var(--s3); }

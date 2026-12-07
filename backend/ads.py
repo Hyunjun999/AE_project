@@ -48,13 +48,13 @@ def signature(timestamp, method, uri, secret):
     return base64.b64encode(hmac.new(secret.encode(), message.encode(), hashlib.sha256).digest()).decode()
 
 
-def call(method, uri, params=None):
+def call(method, uri, params=None, body=None):
     timestamp = str(int(time.time() * 1000))
     headers = {"Content-Type": "application/json; charset=UTF-8", "X-Timestamp": timestamp,
                "X-API-KEY": os.environ["NAVER_AD_API_KEY"], "X-Customer": str(os.environ["NAVER_AD_CUSTOMER_ID"]),
                "X-Signature": signature(timestamp, method, uri, os.environ["NAVER_AD_SECRET_KEY"])}
     try:
-        r = requests.request(method, BASE + uri, params=params, headers=headers, timeout=30)
+        r = requests.request(method, BASE + uri, params=params, json=body, headers=headers, timeout=30)
     except requests.RequestException as e:   # the message would quote the request; keep only the kind
         raise AdsError(f"Naver Ads did not answer ({type(e).__name__})")
     if r.status_code >= 400:
@@ -64,13 +64,17 @@ def call(method, uri, params=None):
         except ValueError:
             detail = r.text[:160]
         raise AdsError(f"Naver Ads answered {r.status_code}: {detail}")
-    return r.json()
+    return r.json() if r.content else {}
 
 
 def campaigns():
     """[{'id', 'name', 'type', 'paused'}]. A campaign counts as paused when Naver says PAUSED or a person switched it off."""
     return [{"id": c["nccCampaignId"], "name": c.get("name"), "type": c.get("campaignTp"),
-             "paused": c.get("status") == "PAUSED" or bool(c.get("userLock"))}
+             # stopped for good until a person acts: switched off, or its period is over (a budget-limited one restarts)
+             "paused": bool(c.get("userLock")) or c.get("statusReason") == "CAMPAIGN_ENDED",
+             "user_off": bool(c.get("userLock")), "status": c.get("status"), "reason": c.get("statusReason"),
+             "daily_budget": c.get("dailyBudget") if c.get("useDailyBudget") else None,
+             "period_end": c.get("periodEndDt") if c.get("usePeriod") else None}
             for c in call("GET", "/ncc/campaigns") if c.get("nccCampaignId")]
 
 
@@ -162,7 +166,13 @@ def report(key="week", max_age=CACHE_SECONDS):
             for k in FIELDS:
                 sums[k] += values[k]
             rows.append({**c, **shaped({k: round(v) for k, v in values.items()})})
+        try:
+            money = call("GET", "/billing/bizmoney").get("bizmoney")
+        except AdsError:
+            money = None
         data = {"configured": True, "url": url, "range": key, "label": label, "since": since.isoformat(),
+                "bizmoney": round(money) if money is not None else None,
+                "max_budget": int(os.getenv("NAVER_AD_MAX_DAILY_BUDGET", "10000")),
                 "until": until.isoformat(), "campaigns": rows, "running": sum(1 for c in found if not c["paused"]),
                 "total": shaped({k: round(v) for k, v in sums.items()}), "fetched_at": time.strftime("%H:%M")}
     except (AdsError, KeyError, TypeError, ValueError) as e:
