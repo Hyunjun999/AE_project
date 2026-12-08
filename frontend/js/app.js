@@ -1489,6 +1489,19 @@ function productAdsBuilder(kind, onSubmit, submitLabel) {
       rowsBox.replaceChildren(...rows.map((x) => x.node));
       submit.hidden = !rows.length;
       allAgent.hidden = kind !== 'WEB_SITE' || !rows.length;
+      // Products with no keywords of their own (listed by hand in the store) go to the agent straight away.
+      const batch = rows;
+      const empty = batch.filter((row) => row.isEmpty && row.isEmpty());
+      if (empty.length) {
+        toast(`${plural(empty.length, 'product has', 'products have')} no keywords yet; the agent is choosing them (about 850 tokens each).`, false, 6000);
+        (async () => {
+          for (const row of empty) {
+            if (rows !== batch) break;
+            if (row.hasAgent()) continue;
+            if (!(await row.askAgent())) break;   // stop at the first failure, such as the weekly cap
+          }
+        })();
+      }
     } catch (err) { toast(err.message, true, 9000); }
     next.disabled = !picked.size;
   });
@@ -1556,7 +1569,7 @@ function adRow(kind, s) {
   const askAgent = () => pending || (pending = run().finally(() => { pending = null; }));
   agentButton.addEventListener('click', askAgent);
   return {
-    askAgent, hasAgent: () => Boolean(pending || chips.firstChild),
+    askAgent, hasAgent: () => Boolean(pending || chips.firstChild), isEmpty: () => !keywords.value.trim(),
     node: h('div', { class: 'ad-row' }, head, h('div', { class: 'pe-fields' },
       h('label', {}, h('span', {}, 'Ad group name'), name),
       h('div', { class: 'pe-wide kw-field' }, h('div', { class: 'kw-field-head' }, h('span', {}, 'Keywords (commas between)'), agentButton), keywords,
