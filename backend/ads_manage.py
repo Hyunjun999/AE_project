@@ -19,6 +19,10 @@ MIN_BID = {"WEB_SITE": 70, "SHOPPING": 50}   # Naver's lowest bids (KRW)
 STORE_URL = os.getenv("STORE_URL", "").rstrip("/")
 
 
+class UnknownPath(Exception):
+    """No route for this path (not LookupError: a KeyError inside a handler must not read as 'unknown path')."""
+
+
 class AdsChangeError(Exception):
     pass
 
@@ -414,6 +418,12 @@ def product_suggestions(channel_nos):
     return out
 
 
+BROAD_WORDS = {
+    "겨울", "여름", "봄", "가을", "사계절", "방한", "보온", "여성", "남성", "여자", "남자", "남녀", "남녀공용", "공용", "아동",
+    "키즈", "간편", "예쁜", "귀여운", "감성", "따뜻한", "신상", "인기", "대용량", "미니", "데일리", "고급", "실내", "실외", "홈",
+    "세트", "무료배송", "초경량", "사무실", "캠핑", "선물", "정품", "빅사이즈", "오버핏", "국내", "카페", "가정용", "휴대용",
+}
+
 AGENT_SYSTEM = (
     "You choose Naver search ad keywords and write the ad for one product of a small Korean smartstore. "
     "From the candidate list, pick 5 to 10 keywords that a shopper looking for exactly this product would type. "
@@ -451,23 +461,26 @@ def agent_ad(channel_no, by):
     s = found[0]
     title, intro = s["name"], s["description"]
     words = list(dict.fromkeys(w for w in (re.sub(r"[^0-9A-Za-z가-힣]", "", x) for x in title.split())
-                               if len(w) >= 2 and not w.isdigit()))
-    # What the product is: its draft keywords (the sourcing search word first), or else the last words of the title,
-    # where Korean product names put the noun (… 겨울 슬리퍼). Two-letter words such as 겨울, 방한, 여성 are broad.
-    own = [k.lower() for k in s["keywords"][:3]] or [w.lower() for w in words[::-1] if len(w) >= 3][:1] or [w.lower() for w in words[-1:]]
-    specific = [w.lower() for w in words if len(w) >= 3]
-    broad = [w.lower() for w in words if len(w) == 2]
-    hints = list(dict.fromkeys(own + [w for w in words[::-1] if w.lower() in specific]))[:5]
+                               if len(w) >= 2 and not re.search(r"\d", w)))   # sizes like 80x135 or 320ml are not searched
+    # The product's own words: its draft keywords (the sourcing search word first) and the title's product words.
+    # Season, gender, place and praise words (겨울, 여성, 사무실, 예쁜) are broad and count for little.
+    own = [k.lower() for k in s["keywords"][:3]]
+    terms = [w.lower() for w in words if w.lower() not in BROAD_WORDS]
+    broad = [w.lower() for w in words if w.lower() in BROAD_WORDS]
+    pairs = [(a + b).lower() for a, b in zip(words, words[1:])]
+    # Korean titles end with the product noun, and longer words are more specific: those go to Naver as hints.
+    hints = list(dict.fromkeys(own + [w for w in terms[::-1] if len(w) >= 3] + terms[::-1]))[:5]
     found_rows = keyword_tool(",".join(hints), limit=1000)
 
     def score(row):
         k = row["keyword"].lower()
-        return (3 * any(o in k for o in own) + sum(1 for w in specific if w in k and w not in own)
-                + 0.3 * sum(1 for w in broad if w in k))
+        return 2 * any(o in k for o in own) + sum(1 for t in terms if t in k) + 0.3 * sum(1 for b in broad if b in k)
+    def searches(row):
+        return row["pc"] + row["mobile"]
     # Naver returns hundreds of related words, the biggest of them broad (겨울 brings 겨울패딩): a word must name the
-    # product or share a specific title word; then the closest, then the most searched.
-    related = sorted((r for r in found_rows if score(r) >= 1), key=lambda r: (-int(score(r)), -(r["pc"] + r["mobile"])))
-    exact = [r for r in found_rows if r["keyword"].lower() in own]   # the product's own words always reach the agent
+    # product or share its words. The product's exact words and title word pairs Naver knows come first.
+    exact = sorted((r for r in found_rows if r["keyword"].lower() in set(own + terms + pairs)), key=searches, reverse=True)[:10]
+    related = sorted((r for r in found_rows if score(r) >= 1), key=lambda r: (-int(score(r)), -searches(r)))
     candidates = list({r["keyword"]: r for r in exact + related}.values())[:30]
     if len(candidates) < 5:
         raise AdsChangeError("Naver's keyword tool found too few keywords for this product; fill them in by hand.")
@@ -508,8 +521,8 @@ def agent_ad(channel_no, by):
     if not 20 <= len(description) <= 45 or any(b in description for b in banned):
         description = s["description"]
     _log("ads_agent_keywords", f"product={channel_no} keywords={len(picked)} tokens={used}", by)
-    return {"keywords": [{"keyword": k, "searches": by_word[k]["pc"] + by_word[k]["mobile"],
-                          "competition": by_word[k]["competition"]} for k in picked],
+    return {"keywords": [{"keyword": k, "searches": by_word[k.lower()]["pc"] + by_word[k.lower()]["mobile"],
+                          "competition": by_word[k.lower()]["competition"]} for k in picked],
             "headline": headline, "description": description, "reason": reason,
             "tokens": used, "week": llm.used_this_week(con), "cap": llm.WEEKLY_CAP}
 
@@ -679,7 +692,7 @@ ROUTES_POST_SAFE = [
 
 
 def dispatch(method, path, query, body, dry_run=False):
-    """Run the matching route. Returns {"result"} or {"message"}; raises AdsChangeError / ads.AdsError / LookupError."""
+    """Run the matching route. Returns {"result"} or {"message"}; raises AdsChangeError / ads.AdsError / UnknownPath."""
     if not ads.configured():
         raise AdsChangeError("The ad account is not connected (NAVER_AD_* keys in backend/.env).")
     for pattern, handler in (ROUTES_GET if method == "GET" else ROUTES_POST_SAFE):
@@ -694,4 +707,4 @@ def dispatch(method, path, query, body, dry_run=False):
                 raise AdsChangeError("This is a preview desk (LISTING_DRY_RUN=1): ad changes are switched off.")
             out = handler(m, query, body)
             return {"message": out} if isinstance(out, str) else {"result": out}
-    raise LookupError(path)
+    raise UnknownPath(path)

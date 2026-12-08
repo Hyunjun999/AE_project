@@ -179,7 +179,7 @@ def ads_route(method, path, query, body):
     """Everything under /api/ads/ (campaigns, ad groups, keywords): see ads_manage.dispatch."""
     try:
         return ads_manage.dispatch(method, path, query, body, dry_run=LISTING_DRY_RUN)
-    except LookupError:
+    except ads_manage.UnknownPath:
         raise ApiError(404, "Unknown API path")
     except (ads_manage.AdsChangeError, ads.AdsError) as e:
         raise ApiError(409, redact(e))
