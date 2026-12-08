@@ -1,6 +1,7 @@
 """LLM calls through an OpenAI-compatible endpoint (POSTECH GenAI by default) with a weekly token cap."""
 import datetime as dt
 import os
+import threading
 from pathlib import Path
 
 import requests
@@ -32,9 +33,17 @@ def used_this_week(con):
     return db.tokens_since(con, week_start())
 
 
-def chat(con, messages, purpose, max_tokens=400, model=None):
-    """Send one chat request. Refuses to call when the weekly cap would be exceeded. Returns the reply text."""
-    model = model or MODEL
+_cap_lock = threading.Lock()   # check, call and record one request at a time, so parallel requests cannot pass the cap together
+
+
+def chat(con, messages, purpose, max_tokens=400, model=None, usage_out=None):
+    """Send one chat request. Refuses to call when the weekly cap would be exceeded. Returns the reply text;
+    `usage_out`, a dict, receives this call's token usage."""
+    with _cap_lock:
+        return _chat(con, messages, purpose, max_tokens, model or MODEL, usage_out)
+
+
+def _chat(con, messages, purpose, max_tokens, model, usage_out):
     used = used_this_week(con)
     estimate = sum(len(m["content"]) for m in messages) + max_tokens  # rough upper bound (1 token per character)
     if used + estimate > WEEKLY_CAP:
@@ -56,6 +65,8 @@ def chat(con, messages, purpose, max_tokens=400, model=None):
     if not usage:
         print("Warning: the response has no usage field; tokens for this call are recorded as 0.")
     db.log_tokens(con, model, purpose, usage)
+    if usage_out is not None:
+        usage_out.update(usage)
     choice = data["choices"][0]
     text = choice["message"].get("content") or ""
     if not text.strip():

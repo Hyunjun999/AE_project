@@ -120,7 +120,7 @@ const ACTIONS = { draft_approved: 'Draft approved', draft_rejected: 'Draft rejec
   ads_adgroup_new: 'Ad group made', ads_adgroup_new_failed: 'Ad group not made', ads_keywords_added: 'Keywords added',
   ads_keyword_on: 'Keyword switched on', ads_keyword_off: 'Keyword switched off', ads_keyword_bid: 'Keyword bid changed',
   ads_keyword_deleted: 'Keyword removed', ads_ad_on: 'Ad switched on', ads_ad_off: 'Ad switched off',
-  ads_product_ad_added: 'Shopping product ad added',
+  ads_product_ad_added: 'Shopping product ad added', ads_agent_keywords: 'Agent chose ad keywords', ads_campaign_new: 'Ad campaign made',
   social_requested: 'Social post requested', social_posted: 'Posted to social media', social_failed: 'Social post failed',
   social_error: 'Social post error', social_paused: 'Social posting paused', social_resumed: 'Social posting resumed',
   social_caption_fallback: 'Caption written without the agent', drafts_generated: 'Drafts created', gate0_reject: 'Stopped at the price floor',
@@ -1466,6 +1466,19 @@ function productAdsBuilder(kind, onSubmit, submitLabel) {
   const next = h('button', { class: 'btn primary small', type: 'button', disabled: true }, 'Next: check 0 ads');
   const rowsBox = h('div', { class: 'ad-rows' });
   const submit = h('button', { class: 'btn primary', type: 'button', hidden: true }, submitLabel);
+  const allAgent = h('button', { class: 'btn small', type: 'button', hidden: true }, 'Choose keywords with the agent for all');
+  allAgent.addEventListener('click', async () => {
+    allAgent.disabled = true;
+    next.disabled = true;   // the rows must stay the ones on the page while the agent works through them
+    const batch = rows;
+    for (const row of batch) {
+      if (rows !== batch) break;
+      if (!row.askAgent || row.hasAgent()) continue;
+      if (!(await row.askAgent())) break;   // stop at the first failure (the weekly cap, say) instead of trying every row
+    }
+    allAgent.disabled = false;
+    next.disabled = !picked.size;
+  });
   let rows = [];
 
   next.addEventListener('click', async () => {
@@ -1475,13 +1488,23 @@ function productAdsBuilder(kind, onSubmit, submitLabel) {
       rows = r.result.map((s) => adRow(kind, s));
       rowsBox.replaceChildren(...rows.map((x) => x.node));
       submit.hidden = !rows.length;
+      allAgent.hidden = kind !== 'WEB_SITE' || !rows.length;
     } catch (err) { toast(err.message, true, 9000); }
     next.disabled = !picked.size;
   });
   submit.addEventListener('click', () => onSubmit(rows.map((x) => x.value()), submit));
   return h('div', { class: 'ads-builder' },
     h('p', { class: 'list-hint' }, products.length ? 'Tick the products to advertise.' : 'No products are on sale with a store number yet.'),
-    grid, h('div', { class: 'inline-edit' }, next), rowsBox, submit);
+    grid, h('div', { class: 'inline-edit' }, next, allAgent), rowsBox, submit);
+}
+
+const COMPETITION = { '낮음': 'low', '중간': 'medium', '높음': 'high' };   // Naver's keyword tool answers in Korean
+// One agent request at a time from this page; the server also checks the weekly token cap one call at a time.
+let agentLine = Promise.resolve();
+function queueAgent(task) {
+  const turn = agentLine.then(task, task);
+  agentLine = turn.catch(() => {});
+  return turn;
 }
 
 function adRow(kind, s) {
@@ -1504,11 +1527,41 @@ function adRow(kind, s) {
     counter.classList.toggle('over', description.value.length < 20);
   };
   headline.addEventListener('input', count); description.addEventListener('input', count); count();
+  // The agent picks keywords from Naver's keyword tool (real monthly searches) and writes the ad text.
+  const chips = h('div', { class: 'kw-chips' });
+  const why = h('small', { class: 'muted' });
+  const agentButton = h('button', { class: 'btn small', type: 'button' }, 'Choose with the agent');
+  let pending = null;   // this row's request while it runs, so a second click or "for all" waits for it instead
+  const run = async () => {
+    agentButton.disabled = true;
+    agentButton.textContent = 'Waiting for the agent…';
+    let ok = false;
+    try {
+      const r = (await queueAgent(() => { agentButton.textContent = 'The agent is choosing…'; return api('/api/ads/agent-keywords', { body: { channel: s.channel } }); })).result;
+      if (!r.keywords.length) throw new Error('The agent found no usable keywords; the suggested ones are kept.');
+      keywords.value = r.keywords.map((k) => k.keyword).join(', ');
+      headline.value = r.headline; description.value = r.description; count();
+      chips.replaceChildren(...r.keywords.map((k) => h('span', { class: `kw-chip ${COMPETITION[k.competition] || ''}` },
+        k.keyword, h('small', {}, ` ${won(k.searches)}/mo · ${COMPETITION[k.competition] || 'n/a'}`))));
+      why.textContent = `${r.reason} (${won(r.tokens)} tokens; ${won(r.week)} of ${won(r.cap)} this week)`;
+      agentButton.textContent = 'Ask again';
+      ok = true;
+    } catch (err) {
+      toast(err.message, true, 9000);
+      agentButton.textContent = chips.firstChild ? 'Ask again' : 'Choose with the agent';
+    }
+    agentButton.disabled = false;
+    return ok;
+  };
+  const askAgent = () => pending || (pending = run().finally(() => { pending = null; }));
+  agentButton.addEventListener('click', askAgent);
   return {
+    askAgent, hasAgent: () => Boolean(pending || chips.firstChild),
     node: h('div', { class: 'ad-row' }, head, h('div', { class: 'pe-fields' },
       h('label', {}, h('span', {}, 'Ad group name'), name),
-      h('label', { class: 'pe-wide' }, h('span', {}, 'Keywords (commas between)'), keywords,
-        h('small', { class: 'muted' }, 'Short, exact words cost less than broad ones. Check volumes with Look up in an ad group\'s Keywords.')),
+      h('div', { class: 'pe-wide kw-field' }, h('div', { class: 'kw-field-head' }, h('span', {}, 'Keywords (commas between)'), agentButton), keywords,
+        chips, why,
+        h('small', { class: 'muted' }, 'Specific words with real searches cost less than broad ones. The agent picks from Naver\'s own search figures; edit freely.')),
       h('label', { class: 'pe-wide' }, h('span', {}, 'Ad title'), headline),
       h('label', { class: 'pe-wide' }, h('span', {}, 'Ad description'), description, counter))),
     value: () => ({ name: name.value, product: s.channel, keywords: keywords.value, headline: headline.value, description: description.value }),

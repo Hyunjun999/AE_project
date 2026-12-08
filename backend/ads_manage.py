@@ -6,6 +6,7 @@ Money guards: a campaign can only run with a daily budget at or below NAVER_AD_M
 10,000 KRW), and no bid may exceed NAVER_AD_MAX_BID (default 1,000 KRW).
 """
 import datetime as dt
+import json
 import os
 import re
 
@@ -83,6 +84,21 @@ def _budget_problem(camp):
     return None
 
 
+def _period_problem(camp):
+    """A running campaign must end by the goal date, or whatever is added to it would spend after that."""
+    if camp.get("userLock"):
+        return None   # switched off: switching it on sets the period (set_campaign)
+    limit = dt.datetime.combine(LAST_DAY + dt.timedelta(days=1), dt.time(), ads.KST)
+    end = camp.get("periodEndDt") if camp.get("usePeriod") else None
+    try:
+        ends = dt.datetime.fromisoformat(str(end).replace("Z", "+00:00")) if end else None
+    except ValueError:
+        ends = None
+    if ends is None or ends > limit:
+        return f"campaign {camp.get('name')} runs past {LAST_DAY.isoformat()}; set its end date first (switch it off and on again)"
+    return None
+
+
 def _refuse(problems):
     if problems:
         raise AdsChangeError(f"Not changed, to stay within the caps ({MAX_DAILY_BUDGET:,} KRW a day, {MAX_BID:,} KRW a click): "
@@ -99,9 +115,9 @@ def guard_campaign(camp):
 
 
 def guard_parent(group):
-    """Switching on or adding to an ad group: its campaign's budget must be capped."""
+    """Switching on or adding to an ad group: its campaign's budget must be capped and it must end by the goal date."""
     camp = ads.call("GET", f"/ncc/campaigns/{group['nccCampaignId']}")
-    _refuse([p for p in [_budget_problem(camp)] if p])
+    _refuse([p for p in [_budget_problem(camp), _period_problem(camp)] if p])
     return camp
 
 
@@ -137,9 +153,10 @@ def keywords(adgroup_id):
              "status": k.get("status"), "reason": k.get("statusReason"), "review": k.get("inspectStatus")} for k in rows]
 
 
-def keyword_tool(hint):
+def keyword_tool(hint, limit=40):
     """Related keywords with monthly searches and competition, from Naver's keyword tool."""
-    words = [w.strip().replace(" ", "") for w in re.split(r"[,\n]", hint or "") if w.strip()][:5]
+    words = [re.sub(r"[^0-9A-Za-z가-힣]", "", w) for w in re.split(r"[,\n]", hint or "")]   # Naver refuses symbols
+    words = list(dict.fromkeys(w for w in words if w))[:5]
     if not words:
         raise AdsChangeError("Type a keyword to look up.")
     answer = ads.call("GET", "/keywordstool", params={"hintKeywords": ",".join(words), "showDetail": 1})
@@ -155,7 +172,7 @@ def keyword_tool(hint):
             for r in answer.get("keywordList") or []]
     asked = set(words)
     rows.sort(key=lambda r: (r["keyword"] not in asked, -(r["pc"] + r["mobile"])))   # what was typed comes first
-    return rows[:40]
+    return rows[:limit]
 
 
 # ---------------------------------------------------------------- campaigns
@@ -248,7 +265,7 @@ def create_adgroup(campaign_id, form, by):
     camp = ads.call("GET", f"/ncc/campaigns/{campaign_id}")
     if camp.get("campaignTp") != "WEB_SITE":
         raise AdsChangeError("New ad groups can be made here only in power link campaigns.")
-    _refuse([p for p in [_budget_problem(camp)] if p])
+    _refuse([p for p in [_budget_problem(camp), _period_problem(camp)] if p])
     name = " ".join(str(form.get("name") or "").split())
     if not 1 <= len(name) <= 30:
         raise AdsChangeError("The ad group name must be 1-30 characters.")
@@ -397,6 +414,106 @@ def product_suggestions(channel_nos):
     return out
 
 
+AGENT_SYSTEM = (
+    "You choose Naver search ad keywords and write the ad for one product of a small Korean smartstore. "
+    "From the candidate list, pick 5 to 10 keywords that a shopper looking for exactly this product would type. "
+    "Prefer specific, longer keywords that still have real monthly searches and low or medium competition (낮음 or 중간) "
+    "over broad, very competitive ones (높음). Never pick brand names, other kinds of products, or keywords about a "
+    "different item. Then write a Korean ad title of at most 15 characters and a Korean ad description of 20 to 45 "
+    "characters that say what the product is and one real benefit from the title or introduction. No superlatives, no "
+    "price, and none of 최고, 1위, 최저가, 특가, 정품, 100%. "
+    'Answer with JSON only: {"keywords": ["..."], "headline": "...", "description": "...", "reason": "one short English sentence"}'
+)
+
+
+def _first_object(text):
+    """The first JSON object in a reply, ignoring words or code fences around it."""
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text or ""):
+        if ch == "{":
+            try:
+                found, _ = decoder.raw_decode(text, i)
+            except ValueError:
+                continue
+            if isinstance(found, dict):
+                return found
+    return None
+
+
+def agent_ad(channel_no, by):
+    """Keywords chosen by the agent from Naver's keyword tool (real monthly searches and competition), with an ad
+    title and description. Spends about 700-1,000 LLM tokens; changes nothing in the ad account."""
+    import json as _json
+    import llm
+    found = product_suggestions([channel_no])
+    if not found:
+        raise AdsChangeError("That product is not on sale in the store.")
+    s = found[0]
+    title, intro = s["name"], s["description"]
+    words = list(dict.fromkeys(w for w in (re.sub(r"[^0-9A-Za-z가-힣]", "", x) for x in title.split())
+                               if len(w) >= 2 and not w.isdigit()))
+    # What the product is: its draft keywords (the sourcing search word first), or else the last words of the title,
+    # where Korean product names put the noun (… 겨울 슬리퍼). Two-letter words such as 겨울, 방한, 여성 are broad.
+    own = [k.lower() for k in s["keywords"][:3]] or [w.lower() for w in words[::-1] if len(w) >= 3][:1] or [w.lower() for w in words[-1:]]
+    specific = [w.lower() for w in words if len(w) >= 3]
+    broad = [w.lower() for w in words if len(w) == 2]
+    hints = list(dict.fromkeys(own + [w for w in words[::-1] if w.lower() in specific]))[:5]
+    found_rows = keyword_tool(",".join(hints), limit=1000)
+
+    def score(row):
+        k = row["keyword"].lower()
+        return (3 * any(o in k for o in own) + sum(1 for w in specific if w in k and w not in own)
+                + 0.3 * sum(1 for w in broad if w in k))
+    # Naver returns hundreds of related words, the biggest of them broad (겨울 brings 겨울패딩): a word must name the
+    # product or share a specific title word; then the closest, then the most searched.
+    related = sorted((r for r in found_rows if score(r) >= 1), key=lambda r: (-int(score(r)), -(r["pc"] + r["mobile"])))
+    exact = [r for r in found_rows if r["keyword"].lower() in own]   # the product's own words always reach the agent
+    candidates = list({r["keyword"]: r for r in exact + related}.values())[:30]
+    if len(candidates) < 5:
+        raise AdsChangeError("Naver's keyword tool found too few keywords for this product; fill them in by hand.")
+    lines = "\n".join(f"{c['keyword']} | {c['pc'] + c['mobile']} | {c['competition'] or '-'}" for c in candidates)
+    con = db.connect()
+    usage = {}
+    try:
+        text = llm.chat(con, [{"role": "system", "content": AGENT_SYSTEM},
+                              {"role": "user", "content": f"Product title: {title}\nIntroduction: {intro}\n"
+                                                          f"Candidates (keyword | monthly searches | competition):\n{lines}"}],
+                        purpose="ad_keywords", max_tokens=350, usage_out=usage)
+    except llm.TokenCapReached as e:
+        raise AdsChangeError(f"Weekly token cap reached. ({e})")
+    except Exception as e:   # network trouble or an empty answer
+        raise AdsChangeError(f"The agent could not answer ({type(e).__name__}). Fill the keywords in by hand.")
+    used = int(usage.get("total_tokens") or (usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0))
+    answer = _first_object(text)
+    by_word = {c["keyword"].lower(): c for c in candidates}
+    raw = answer.get("keywords") if answer else None
+    if isinstance(raw, str):
+        raw = re.split(r"[,\n]", raw)
+    picked = []
+    for k in raw if isinstance(raw, list) else []:
+        word = str(k).split("|")[0].replace(" ", "").lower()   # the model may copy a whole candidate line
+        if word in by_word and by_word[word]["keyword"] not in picked:
+            picked.append(by_word[word]["keyword"])   # only words Naver knows, with their figures
+    picked = picked[:10]
+    if not picked:
+        _log("ads_agent_keywords", f"product={channel_no} keywords=0 tokens={used} (unusable answer)", by)
+        raise AdsChangeError(f"The agent's answer had no keywords from Naver's list ({used} tokens). "
+                             "The suggested keywords are kept; ask again or edit them by hand.")
+    banned = ["최고", "1위", "최저가", "특가", "정품", "100%"]
+    headline = " ".join(str(answer.get("headline") or "").split())
+    description = " ".join(str(answer.get("description") or "").split())
+    reason = str(answer.get("reason") or "")[:200]
+    if not headline or len(headline) > 15 or any(b in headline for b in banned):
+        headline = s["headline"]
+    if not 20 <= len(description) <= 45 or any(b in description for b in banned):
+        description = s["description"]
+    _log("ads_agent_keywords", f"product={channel_no} keywords={len(picked)} tokens={used}", by)
+    return {"keywords": [{"keyword": k, "searches": by_word[k]["pc"] + by_word[k]["mobile"],
+                          "competition": by_word[k]["competition"]} for k in picked],
+            "headline": headline, "description": description, "reason": reason,
+            "tokens": used, "week": llm.used_this_week(con), "cap": llm.WEEKLY_CAP}
+
+
 def create_campaign(form, by):
     """A new campaign with one ad group per chosen product (power link) or one group with all products (shopping).
     It is made switched off; a person switches it on with the usual confirmation."""
@@ -439,7 +556,9 @@ def create_campaign(form, by):
         try:
             ads.call("DELETE", f"/ncc/campaigns/{cid}")
         except Exception:
-            pass
+            _log("ads_campaign_new_failed", f"campaign={name} left in the account: could not switch it off or remove it", by)
+            raise AdsChangeError(f"Campaign {name} was made but could not be switched off or removed ({e}). It has no ads, "
+                                 "so it spends nothing, but switch it off or delete it in Naver Ads before trying again.")
         raise AdsChangeError(f"The campaign was not made: it could not be switched off first ({e}).")
 
     made, failed = 0, []
@@ -553,14 +672,25 @@ ROUTES_POST = [
 ]
 
 
+# POST routes that change nothing in the ad account (they only spend LLM tokens): allowed on a preview desk too.
+ROUTES_POST_SAFE = [
+    (re.compile(r"^/api/ads/agent-keywords$"), lambda m, q, b: agent_ad(b.get("channel"), b["_user"])),
+]
+
+
 def dispatch(method, path, query, body, dry_run=False):
     """Run the matching route. Returns {"result"} or {"message"}; raises AdsChangeError / ads.AdsError / LookupError."""
     if not ads.configured():
         raise AdsChangeError("The ad account is not connected (NAVER_AD_* keys in backend/.env).")
-    for pattern, handler in (ROUTES_GET if method == "GET" else ROUTES_POST):
+    for pattern, handler in (ROUTES_GET if method == "GET" else ROUTES_POST_SAFE):
         m = pattern.match(path)
         if m:
-            if method == "POST" and dry_run:
+            out = handler(m, query, body)
+            return {"message": out} if isinstance(out, str) else {"result": out}
+    for pattern, handler in ([] if method == "GET" else ROUTES_POST):
+        m = pattern.match(path)
+        if m:
+            if dry_run:
                 raise AdsChangeError("This is a preview desk (LISTING_DRY_RUN=1): ad changes are switched off.")
             out = handler(m, query, body)
             return {"message": out} if isinstance(out, str) else {"result": out}

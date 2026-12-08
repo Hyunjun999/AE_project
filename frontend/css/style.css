@@ -663,3 +663,12 @@ a.btn.primary { color: #fff; }
 .ad-row label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
 .ad-row label > span { font-weight: 600; }
 small.over { color: var(--fail); }
+
+.kw-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+.kw-field-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); font-weight: 600; }
+.kw-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.kw-chips:empty { display: none; }
+.kw-chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: var(--fog); font-size: 0.82rem; font-weight: 600; }
+.kw-chip small { font-weight: 400; color: var(--slate); }
+.kw-chip.low { border-color: var(--pass); background: var(--pass-tint); }
+.kw-chip.high { border-color: var(--tape); background: var(--tape-tint); }
