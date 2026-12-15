@@ -1,0 +1,18 @@
+# Keep secrets, live data and local files out of the image.
+.git
+.gitignore
+**/.env
+**/.token.json
+**/agent.db
+**/agent.db.bak-*
+**/exports
+backend/candidates.csv
+**/*.log
+**/__pycache__
+**/*.pyc
+.demo
+.venv
+handoff.md
+check_log.txt
+run_check.sh
+docs

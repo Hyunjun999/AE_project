@@ -1,0 +1,59 @@
+name: docker
+
+# Builds the image, runs the offline demo desk in it (docker compose, demo profile) and the smoke test,
+# then checks that the real desk starts and asks for the password. No keys are used.
+# The desk's own snapshot commits (frontend/js/snapshot.js, every few minutes) do not start a run.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker-compose.yml"
+      - "backend/**"
+      - "frontend/**"
+      - "!frontend/js/snapshot.js"
+      - "scripts/**"
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t agentic-desk .
+
+      - name: Start the demo desk
+        run: docker compose --profile demo up -d demo
+
+      - name: Wait for the demo desk
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8001/healthz && exit 0
+            sleep 2
+          done
+          exit 1
+
+      - name: Smoke test
+        run: python3 scripts/smoke_demo.py http://127.0.0.1:8001 ci:demo
+
+      - name: Real desk starts and asks for the password
+        run: |
+          docker run -d --name desk -e APP_PASSWORD=ci-only -p 127.0.0.1:8000:8000 agentic-desk
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/healthz && break; sleep 2; done
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/)
+          echo "GET / without password: $code"
+          test "$code" = "401"
+
+      - name: Container logs
+        if: always()
+        run: |
+          docker compose --profile demo logs demo || true
+          docker logs desk || true

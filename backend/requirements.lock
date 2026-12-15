@@ -1,0 +1,13 @@
+# Exact versions the desk runs with (Python 3.13), including the packages requests pulls in.
+# Install:  pip install -r backend/requirements.lock
+# requirements.txt keeps the looser ranges; regenerate this file after an upgrade with
+#   pip install -r backend/requirements.txt && pip freeze | grep -iE "^(requests|bcrypt|python-dotenv|certifi|charset-normalizer|idna|urllib3)=="
+# The server itself uses only the standard library (http.server, sqlite3) plus these three:
+requests==2.32.5          # HTTP calls to Naver, Domeggook and the LLM proxy
+bcrypt==5.0.0             # signs the Naver Commerce API token request
+python-dotenv==1.1.0      # reads backend/.env
+# pulled in by requests
+certifi==2026.1.4
+charset-normalizer==3.4.4
+idna==3.20
+urllib3==2.6.1

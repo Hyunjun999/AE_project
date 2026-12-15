@@ -13,3 +13,11 @@ __pycache__/
 server.log
 *.md
 tunnel.log
+
+# docs that belong in the repository (everything else *.md, e.g. handoff.md, stays local)
+!README.md
+!OPERATOR_GUIDE.md
+
+# demo desk database (scripts/start_demo.sh) and local virtualenv
+.demo/
+.venv/

@@ -1,0 +1,68 @@
+{
+ "_comment": "Sample store products for the demo desk (what store.snapshot() would read from Naver). Made-up product numbers; cost is the landed cost the team writes as 원가 in a seller code field.",
+ "products": [
+  {
+   "no": 900000101,
+   "channel": 9900000101,
+   "image": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2716%27%20fill=%27%23c0392b%27/%3E%3Ctext%20x=%2760%27%20y=%2766%27%20font-size=%2720%27%20font-weight=%27700%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3E%EB%84%A5%EC%9B%8C%EB%A8%B8%3C/text%3E%3Ctext%20x=%2760%27%20y=%2790%27%20font-size=%2710%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3EDEMO%3C/text%3E%3C/svg%3E",
+   "name": "극세사 기모 넥워머 남녀공용 겨울 방한 목토시",
+   "status": "SALE",
+   "price": 8900,
+   "stock": 99,
+   "code": "G3-900101",
+   "cost": 5900
+  },
+  {
+   "no": 900000102,
+   "channel": 9900000102,
+   "image": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2716%27%20fill=%27%232e6f9e%27/%3E%3Ctext%20x=%2760%27%20y=%2766%27%20font-size=%2720%27%20font-weight=%27700%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3E%EC%8B%A4%EB%82%B4%ED%99%94%3C/text%3E%3Ctext%20x=%2760%27%20y=%2790%27%20font-size=%2710%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3EDEMO%3C/text%3E%3C/svg%3E",
+   "name": "털실내화 극세사 겨울 슬리퍼 남녀공용",
+   "status": "SALE",
+   "price": 11900,
+   "stock": 99,
+   "code": "G3-900102",
+   "cost": 7800
+  },
+  {
+   "no": 900000104,
+   "channel": 9900000104,
+   "image": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2716%27%20fill=%27%235b7d3a%27/%3E%3Ctext%20x=%2760%27%20y=%2766%27%20font-size=%2720%27%20font-weight=%27700%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3E%EB%8B%B4%EC%9A%94%3C/text%3E%3Ctext%20x=%2760%27%20y=%2790%27%20font-size=%2710%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3EDEMO%3C/text%3E%3C/svg%3E",
+   "name": "사무실 극세사 무릎담요 70x100",
+   "status": "HIDDEN",
+   "price": 12900,
+   "stock": 99,
+   "code": "G3-900104"
+  },
+  {
+   "no": 900000201,
+   "channel": 9900000201,
+   "image": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2716%27%20fill=%27%234a5a6a%27/%3E%3Ctext%20x=%2760%27%20y=%2766%27%20font-size=%2720%27%20font-weight=%27700%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3E%ED%85%80%EB%B8%94%EB%9F%AC%3C/text%3E%3Ctext%20x=%2760%27%20y=%2790%27%20font-size=%2710%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3EDEMO%3C/text%3E%3C/svg%3E",
+   "name": "보온 스테인리스 텀블러 500ml",
+   "status": "SALE",
+   "price": 9900,
+   "stock": 40,
+   "code": "원가7900",
+   "cost": 7900
+  },
+  {
+   "no": 900000202,
+   "channel": 9900000202,
+   "image": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2716%27%20fill=%27%236b4c9a%27/%3E%3Ctext%20x=%2760%27%20y=%2766%27%20font-size=%2720%27%20font-weight=%27700%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3E%EA%B7%80%EB%A7%88%EA%B0%9C%3C/text%3E%3Ctext%20x=%2760%27%20y=%2790%27%20font-size=%2710%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3EDEMO%3C/text%3E%3C/svg%3E",
+   "name": "방한 털 귀마개 접이식",
+   "status": "SALE",
+   "price": 6900,
+   "stock": 25,
+   "code": ""
+  },
+  {
+   "no": 900000203,
+   "channel": 9900000203,
+   "image": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2716%27%20fill=%27%23c75b12%27/%3E%3Ctext%20x=%2760%27%20y=%2766%27%20font-size=%2720%27%20font-weight=%27700%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3E%ED%95%AB%ED%8C%A9%3C/text%3E%3Ctext%20x=%2760%27%20y=%2790%27%20font-size=%2710%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3EDEMO%3C/text%3E%3C/svg%3E",
+   "name": "붙이는 핫팩 30개입",
+   "status": "OUTOFSTOCK",
+   "price": 12900,
+   "stock": 0,
+   "code": ""
+  }
+ ]
+}

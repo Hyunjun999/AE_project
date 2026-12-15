@@ -1,0 +1,220 @@
+{
+ "_comment": "A made-up Naver Search Ad account for the demo desk. Daily figures are per campaign and per day; the demo multiplies them by the days asked for. No real account, ids or figures.",
+ "bizmoney": 38600,
+ "channels": [
+  {
+   "nccBusinessChannelId": "bsn-demo-site",
+   "channelTp": "SITE"
+  },
+  {
+   "nccBusinessChannelId": "bsn-demo-mall",
+   "channelTp": "MALL"
+  }
+ ],
+ "campaigns": [
+  {
+   "nccCampaignId": "cmp-demo-001",
+   "name": "12월 겨울용품 파워링크",
+   "campaignTp": "WEB_SITE",
+   "userLock": false,
+   "status": "ELIGIBLE",
+   "statusReason": "ELIGIBLE",
+   "useDailyBudget": true,
+   "dailyBudget": 5000,
+   "usePeriod": true,
+   "started_days_ago": 3,
+   "daily": {
+    "impCnt": 410,
+    "clkCnt": 9,
+    "salesAmt": 1040,
+    "ccnt": 0.4
+   }
+  },
+  {
+   "nccCampaignId": "cmp-demo-002",
+   "name": "쇼핑검색 겨울소품",
+   "campaignTp": "SHOPPING",
+   "userLock": true,
+   "status": "PAUSED",
+   "statusReason": "CAMPAIGN_PAUSED",
+   "useDailyBudget": true,
+   "dailyBudget": 3000,
+   "usePeriod": true,
+   "started_days_ago": 1,
+   "daily": {
+    "impCnt": 0,
+    "clkCnt": 0,
+    "salesAmt": 0,
+    "ccnt": 0
+   }
+  }
+ ],
+ "adgroups": [
+  {
+   "nccAdgroupId": "grp-demo-001",
+   "nccCampaignId": "cmp-demo-001",
+   "name": "극세사 기모 넥워머",
+   "adgroupType": "WEB_SITE",
+   "bidAmt": 120,
+   "userLock": false,
+   "status": "ELIGIBLE",
+   "statusReason": "ELIGIBLE",
+   "pcNetworkBidWeight": 100,
+   "mobileNetworkBidWeight": 100
+  },
+  {
+   "nccAdgroupId": "grp-demo-002",
+   "nccCampaignId": "cmp-demo-001",
+   "name": "털실내화 극세사",
+   "adgroupType": "WEB_SITE",
+   "bidAmt": 100,
+   "userLock": false,
+   "status": "ELIGIBLE",
+   "statusReason": "ELIGIBLE",
+   "pcNetworkBidWeight": 100,
+   "mobileNetworkBidWeight": 100
+  },
+  {
+   "nccAdgroupId": "grp-demo-003",
+   "nccCampaignId": "cmp-demo-002",
+   "name": "쇼핑검색 겨울소품",
+   "adgroupType": "SHOPPING",
+   "bidAmt": 80,
+   "userLock": false,
+   "status": "PAUSED",
+   "statusReason": "CAMPAIGN_PAUSED",
+   "pcNetworkBidWeight": 100,
+   "mobileNetworkBidWeight": 100
+  }
+ ],
+ "ads": [
+  {
+   "nccAdId": "ad-demo-001",
+   "nccAdgroupId": "grp-demo-001",
+   "type": "TEXT_45",
+   "userLock": false,
+   "status": "ELIGIBLE",
+   "inspectStatus": "APPROVED",
+   "ad": {
+    "headline": "기모 넥워머 남녀공용",
+    "description": "극세사 기모 안감 겨울 넥워머 출퇴근길 목을 따뜻하게"
+   }
+  },
+  {
+   "nccAdId": "ad-demo-002",
+   "nccAdgroupId": "grp-demo-002",
+   "type": "TEXT_45",
+   "userLock": false,
+   "status": "ELIGIBLE",
+   "inspectStatus": "APPROVED",
+   "ad": {
+    "headline": "털실내화 극세사",
+    "description": "극세사 털 겨울 실내화 집과 사무실에서 발을 따뜻하게"
+   }
+  },
+  {
+   "nccAdId": "ad-demo-003",
+   "nccAdgroupId": "grp-demo-003",
+   "type": "SHOPPING_PRODUCT_AD",
+   "userLock": false,
+   "status": "PAUSED",
+   "inspectStatus": "APPROVED",
+   "referenceKey": "90000000101",
+   "referenceData": {
+    "productName": "극세사 기모 넥워머 남녀공용 겨울 방한 목토시",
+    "imageUrl": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%20120%20120%27%3E%3Crect%20width=%27120%27%20height=%27120%27%20rx=%2716%27%20fill=%27%23c0392b%27/%3E%3Ctext%20x=%2760%27%20y=%2766%27%20font-size=%2720%27%20font-weight=%27700%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3E%EB%84%A5%EC%9B%8C%EB%A8%B8%3C/text%3E%3Ctext%20x=%2760%27%20y=%2790%27%20font-size=%2710%27%20text-anchor=%27middle%27%20fill=%27white%27%20font-family=%27sans-serif%27%3EDEMO%3C/text%3E%3C/svg%3E",
+    "mallProductId": "9900000101"
+   }
+  }
+ ],
+ "keywords": [
+  {
+   "nccKeywordId": "kwd-demo-001",
+   "nccAdgroupId": "grp-demo-001",
+   "keyword": "넥워머",
+   "bidAmt": 120,
+   "useGroupBidAmt": true,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-002",
+   "nccAdgroupId": "grp-demo-001",
+   "keyword": "기모넥워머",
+   "bidAmt": 150,
+   "useGroupBidAmt": false,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-003",
+   "nccAdgroupId": "grp-demo-001",
+   "keyword": "극세사넥워머",
+   "bidAmt": 120,
+   "useGroupBidAmt": true,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-004",
+   "nccAdgroupId": "grp-demo-001",
+   "keyword": "목토시",
+   "bidAmt": 120,
+   "useGroupBidAmt": true,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-005",
+   "nccAdgroupId": "grp-demo-001",
+   "keyword": "겨울넥워머",
+   "bidAmt": 120,
+   "useGroupBidAmt": true,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-006",
+   "nccAdgroupId": "grp-demo-001",
+   "keyword": "남자넥워머",
+   "bidAmt": 120,
+   "useGroupBidAmt": true,
+   "userLock": true
+  },
+  {
+   "nccKeywordId": "kwd-demo-007",
+   "nccAdgroupId": "grp-demo-002",
+   "keyword": "털실내화",
+   "bidAmt": 100,
+   "useGroupBidAmt": true,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-008",
+   "nccAdgroupId": "grp-demo-002",
+   "keyword": "극세사실내화",
+   "bidAmt": 100,
+   "useGroupBidAmt": true,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-009",
+   "nccAdgroupId": "grp-demo-002",
+   "keyword": "겨울실내화",
+   "bidAmt": 130,
+   "useGroupBidAmt": false,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-010",
+   "nccAdgroupId": "grp-demo-002",
+   "keyword": "털슬리퍼",
+   "bidAmt": 100,
+   "useGroupBidAmt": true,
+   "userLock": false
+  },
+  {
+   "nccKeywordId": "kwd-demo-011",
+   "nccAdgroupId": "grp-demo-002",
+   "keyword": "사무실실내화",
+   "bidAmt": 100,
+   "useGroupBidAmt": true,
+   "userLock": false
+  }
+ ]
+}

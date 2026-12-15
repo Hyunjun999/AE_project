@@ -1,0 +1,44 @@
+# Agentic desk with Docker Compose (needs Compose 2.24 or newer for the optional env_file below).
+# Written for Docker but not built or run on the team machine (Docker is not installed there).
+#
+#   docker compose up -d desk                 # the real desk:  http://localhost:8000  (keys from backend/.env)
+#   docker compose logs -f desk               # its output
+#   docker compose restart desk               # restart after changing backend/.env
+#   docker compose --profile demo up demo     # the offline demo desk: http://localhost:8001 (user: any, password: demo)
+#
+# The real desk needs APP_PASSWORD in backend/.env: inside a container it listens on 0.0.0.0, and the server
+# refuses to start on a public address without a password.
+
+services:
+  desk:
+    build: .
+    image: agentic-desk
+    env_file:
+      - path: backend/.env
+        required: false        # so `docker compose --profile demo up demo` works on a fresh clone
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8000"
+      DESK_DB: /data/agent.db  # the SQLite database lives on the named volume below
+      AUTO_PUBLISH_MINUTES: "0"
+    ports:
+      - "127.0.0.1:8000:8000"  # this machine only; put a tunnel or a reverse proxy in front to share it
+    volumes:
+      - desk-data:/data
+    restart: unless-stopped
+
+  demo:
+    profiles: ["demo"]
+    build: .
+    image: agentic-desk
+    command: ["python", "demo_server.py"]
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8001"
+      DESK_DB: /tmp/demo/desk.db   # rebuilt from schema.sql + seed/seed.sql at every start
+      APP_PASSWORD: ${DEMO_PASSWORD:-demo}
+    ports:
+      - "127.0.0.1:8001:8001"
+
+volumes:
+  desk-data:
