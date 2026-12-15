@@ -157,6 +157,37 @@ def keywords(adgroup_id):
              "status": k.get("status"), "reason": k.get("statusReason"), "review": k.get("inspectStatus")} for k in rows]
 
 
+def _list_reply(reply, id_field, label_field):
+    """Naver answers 200 to a list request even when single items fail: a failed item comes back without its id
+    and with resultStatus {code, message}. Returns (created items, ['label: reason'])."""
+    made, failed = [], []
+    for x in reply if isinstance(reply, list) else []:
+        status = x.get("resultStatus")
+        if x.get(id_field) and not status:
+            made.append(x)
+        else:
+            reason = (status or {}).get("message") or "not created"
+            code = (status or {}).get("code")
+            failed.append(f"{x.get(label_field)}: {reason}" + (f" (Naver code {code})" if code else ""))
+    return made, failed
+
+
+def _create_keywords(adgroup_id, words, bid):
+    """Add keywords that follow the group's bid, then read the group back. Returns (added words, ['word: reason']).
+    Naver needs bidAmt on every keyword even with useGroupBidAmt: without it each keyword fails with code 3916
+    inside a 200 answer and nothing is made (the winter campaign of 8 Dec ran its whole period with no keywords)."""
+    reply = ads.call("POST", "/ncc/keywords", params={"nccAdgroupId": adgroup_id},
+                     body=[{"nccAdgroupId": adgroup_id, "keyword": w, "bidAmt": bid, "useGroupBidAmt": True}
+                           for w in words])
+    made, failed = _list_reply(reply, "nccKeywordId", "keyword")
+    present = keywords(adgroup_id)
+    ids, texts = {k["id"] for k in present}, {k["keyword"] for k in present}
+    added = [x.get("keyword") for x in made if x["nccKeywordId"] in ids or x.get("keyword") in texts]
+    failed += [f"{x.get('keyword')}: accepted but not in the group when read back" for x in made
+               if x.get("keyword") not in added]
+    return added, failed
+
+
 def keyword_tool(hint, limit=40):
     """Related keywords with monthly searches and competition, from Naver's keyword tool."""
     words = [re.sub(r"[^0-9A-Za-z가-힣]", "", w) for w in re.split(r"[,\n]", hint or "")]   # Naver refuses symbols
@@ -294,8 +325,9 @@ def create_adgroup(campaign_id, form, by):
                                                      "useDailyBudget": False})
     gid = group["nccAdgroupId"]
     try:
-        ads.call("POST", "/ncc/keywords", params={"nccAdgroupId": gid},
-                 body=[{"nccAdgroupId": gid, "keyword": w, "useGroupBidAmt": True} for w in words])
+        added, not_added = _create_keywords(gid, words, bid)
+        if not added:
+            raise AdsChangeError("Naver made none of the keywords: " + "; ".join(not_added)[:200])
         ads.call("POST", "/ncc/ads", body={"nccAdgroupId": gid, "type": "TEXT_45", "ad": {
             "headline": headline, "description": description, "pc": {"final": url}, "mobile": {"final": url}}})
     except Exception as e:
@@ -308,8 +340,11 @@ def create_adgroup(campaign_id, form, by):
         _log("ads_adgroup_new_failed", f"campaign={camp.get('name')} adgroup={name} {undone}", by)
         raise AdsChangeError(f"The ad group was not made ({e}), {undone}.")
     _forget()
-    _log("ads_adgroup_new", f"campaign={camp.get('name')} adgroup={name} bid={bid} keywords={len(words)}", by)
-    return f"Ad group {name} made with {len(words)} keywords and one ad. Naver reviews new ads before they run."
+    missed = f" not_added={len(not_added)}" if not_added else ""
+    _log("ads_adgroup_new", f"campaign={camp.get('name')} adgroup={name} bid={bid} keywords={len(added)}{missed}", by)
+    note = f" Not added: {'; '.join(not_added)[:200]}." if not_added else ""
+    return (f"Ad group {name} made with {len(added)} keyword{'s' if len(added) > 1 else ''} and one ad.{note} "
+            "Naver reviews new ads before they run.")
 
 
 # ---------------------------------------------------------------- keywords
@@ -326,11 +361,15 @@ def add_keywords(adgroup_id, words, by):
     new = [w for w in dict.fromkeys(words) if w not in existing]
     if not new:
         return "Those keywords are already in this ad group."
-    ads.call("POST", "/ncc/keywords", params={"nccAdgroupId": adgroup_id},
-             body=[{"nccAdgroupId": adgroup_id, "keyword": w, "useGroupBidAmt": True} for w in new])
+    added, not_added = _create_keywords(adgroup_id, new, group.get("bidAmt") or MIN_BID["WEB_SITE"])
     _forget()
-    _log("ads_keywords_added", f"adgroup={group.get('name')} keywords={','.join(new)[:120]}", by)
-    return f"Added {len(new)} keyword{'s' if len(new) > 1 else ''} to {group.get('name')}."
+    if not added:
+        _log("ads_keywords_failed", f"adgroup={group.get('name')} {'; '.join(not_added)[:120]}", by)
+        raise AdsChangeError("Naver added none of the keywords: " + "; ".join(not_added)[:200])
+    _log("ads_keywords_added", f"adgroup={group.get('name')} keywords={','.join(added)[:120]}"
+         + (f" not_added={len(not_added)}" if not_added else ""), by)
+    note = f" Not added: {'; '.join(not_added)[:200]}." if not_added else ""
+    return f"Added {len(added)} keyword{'s' if len(added) > 1 else ''} to {group.get('name')}.{note}"
 
 
 def set_keyword(keyword_id, action, value, by):
@@ -588,10 +627,14 @@ def create_campaign(form, by):
                                                              "adgroupType": "SHOPPING", "pcChannelId": mall,
                                                              "mobileChannelId": mall, "bidAmt": bid, "useDailyBudget": False})
             try:
-                ads.call("POST", "/ncc/ads", params={"isList": "true"}, body=[
+                reply = ads.call("POST", "/ncc/ads", params={"isList": "true"}, body=[
                     {"nccAdgroupId": group["nccAdgroupId"], "type": "SHOPPING_PRODUCT_AD", "referenceKey": k, "ad": {},
                      "adAttr": {"bidAmt": bid, "useGroupBidAmt": True}} for k in keys])
-                made = len(keys)
+                added, not_added = _list_reply(reply, "nccAdId", "referenceKey")   # 200 can carry failed items
+                if not added:
+                    raise AdsChangeError("Naver added none of the products: " + ("; ".join(not_added) or "no answer")[:200])
+                made = len(added)
+                failed += not_added
             except Exception:
                 ads.call("DELETE", f"/ncc/adgroups/{group['nccAdgroupId']}")
                 raise
@@ -619,11 +662,14 @@ def add_product_ad(adgroup_id, reference_key, by):
     existing = ads.call("GET", "/ncc/ads", params={"nccAdgroupId": adgroup_id})
     if any(str(a.get("referenceKey")) == key for a in existing):
         return "That product is already advertised in this group."
-    made = ads.call("POST", "/ncc/ads", params={"isList": "true"},   # Naver takes shopping ads only as a list
-                    body=[{"nccAdgroupId": adgroup_id, "type": "SHOPPING_PRODUCT_AD", "referenceKey": key, "ad": {},
-                           "adAttr": {"bidAmt": group.get("bidAmt") or MIN_BID["SHOPPING"], "useGroupBidAmt": True}}])
-    first = made[0] if isinstance(made, list) and made else {}
-    title = (first.get("referenceData") or {}).get("productName") or key
+    reply = ads.call("POST", "/ncc/ads", params={"isList": "true"},   # Naver takes shopping ads only as a list
+                     body=[{"nccAdgroupId": adgroup_id, "type": "SHOPPING_PRODUCT_AD", "referenceKey": key, "ad": {},
+                            "adAttr": {"bidAmt": group.get("bidAmt") or MIN_BID["SHOPPING"], "useGroupBidAmt": True}}])
+    made, failed = _list_reply(reply, "nccAdId", "referenceKey")   # a 200 answer can still carry a failed item
+    if not made:
+        _forget()
+        raise AdsChangeError("Naver did not add the product: " + ("; ".join(failed) or "no answer")[:200])
+    title = (made[0].get("referenceData") or {}).get("productName") or key
     _forget()
     _log("ads_product_ad_added", f"adgroup={group.get('name')} product={key} {title[:40]}", by)
     return f"Added {title} to {group.get('name')}. Naver reviews it before it shows."
