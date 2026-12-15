@@ -126,14 +126,19 @@ scripts/start.sh                        # http://127.0.0.1:8000 ; --background w
 
 ```bash
 docker compose --profile demo up demo   # demo desk on http://localhost:8001 (any user name, password "demo")
+cp backend/.env.example backend/.env    # real desk only: fill in the keys and APP_PASSWORD
 docker compose up -d desk               # real desk on http://localhost:8000, keys from backend/.env
 ```
 
 The image (`Dockerfile`, python:3.13-slim) installs `backend/requirements.lock`, keeps the database on the `desk-data`
 volume (`DESK_DB=/data/agent.db`) and restarts unless stopped. Inside a container the server listens on 0.0.0.0, so
-`APP_PASSWORD` must be set in `backend/.env`. `.dockerignore` keeps `.env`, tokens and databases out of the image.
+`APP_PASSWORD` must be set in `backend/.env`. Keep the Commerce secret in single quotes, as in `.env.example`
+(Compose expands `$` in unquoted values); `HOST`, `PORT` and `DESK_DB` in the file are overridden by
+`docker-compose.yml`. `.dockerignore` keeps `.env`, tokens and databases out of the image.
 GitHub Actions (`.github/workflows/docker.yml`) builds the image on every push, starts the demo profile with
 `docker compose`, runs `scripts/smoke_demo.py` against it and checks that the real desk asks for the password.
+Each passing run attaches the built image as the artifact `agentic-desk-image` (Actions tab > the run > Artifacts);
+load it with `gunzip -c agentic-desk-image.tar.gz | docker load` and `docker compose` uses it without rebuilding.
 
 ## Deployment Option B: live desk through a Cloudflare tunnel
 

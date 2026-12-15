@@ -2,9 +2,10 @@
 # Built and smoke-tested on every push by .github/workflows/docker.yml (GitHub Actions).
 #
 #   docker build -t agentic-desk .
-#   docker run --env-file backend/.env -e APP_PASSWORD=... -p 127.0.0.1:8000:8000 -v desk-data:/data agentic-desk
-#   docker run -e APP_PASSWORD=demo -p 127.0.0.1:8001:8001 -e PORT=8001 agentic-desk python demo_server.py
-# or use docker-compose.yml.
+#   docker run -e APP_PASSWORD=demo -e PORT=8001 -p 127.0.0.1:8001:8001 agentic-desk python demo_server.py   # demo
+# For the real desk use docker-compose.yml (docker compose up -d desk), not `docker run --env-file backend/.env`:
+# docker run keeps the quotes around the Commerce secret as part of the value, and HOST=127.0.0.1 and DESK_DB=
+# from the file override the values below (the server would listen only inside the container, database off the volume).
 FROM python:3.13-slim
 
 # HOST 0.0.0.0 makes the server refuse to start without APP_PASSWORD (see server.py).
