@@ -132,7 +132,8 @@ docker compose up -d desk               # real desk on http://localhost:8000, ke
 The image (`Dockerfile`, python:3.13-slim) installs `backend/requirements.lock`, keeps the database on the `desk-data`
 volume (`DESK_DB=/data/agent.db`) and restarts unless stopped. Inside a container the server listens on 0.0.0.0, so
 `APP_PASSWORD` must be set in `backend/.env`. `.dockerignore` keeps `.env`, tokens and databases out of the image.
-The Docker files were written but not built here (Docker is not installed on the team machine).
+GitHub Actions (`.github/workflows/docker.yml`) builds the image on every push, starts the demo profile with
+`docker compose`, runs `scripts/smoke_demo.py` against it and checks that the real desk asks for the password.
 
 ## Deployment Option B: live desk through a Cloudflare tunnel
 

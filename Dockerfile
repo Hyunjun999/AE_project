@@ -1,5 +1,5 @@
 # Agentic desk in one container: backend/server.py (standard-library HTTP server + SQLite) serving frontend/.
-# Written for Docker but not built or run on the team machine (Docker is not installed there).
+# Built and smoke-tested on every push by .github/workflows/docker.yml (GitHub Actions).
 #
 #   docker build -t agentic-desk .
 #   docker run --env-file backend/.env -e APP_PASSWORD=... -p 127.0.0.1:8000:8000 -v desk-data:/data agentic-desk
